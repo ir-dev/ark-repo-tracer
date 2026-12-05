@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f6f2ea" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c1a1f" media="(prefers-color-scheme: dark)" />
+    @if (ViewData["NoIndex"] is true)
+    {
+        <meta name="robots" content="noindex, nofollow" />
+    }
+    <meta name="description" content="@(ViewData["Description"] ?? "Paste a repository. ARK Repo Tracer walks every commit and returns one report on its people, pace, quality, failures and secrets.")" />
+    <title>@(ViewData["Title"] is string t ? t + " · ARK Repo Tracer" : "ARK Repo Tracer")</title>
+    <link rel="icon" type="image/svg+xml" href="~/brand/glyph.svg" />
+    <link rel="apple-touch-icon" href="~/brand/app-icon.png" />
+    <script src="~/js/theme.js" asp-append-version="true"></script>
+    <link rel="stylesheet" href="~/css/tokens.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+    <header class="topbar no-print">
+        <div class="wrap">
+            <a class="brand" href="~/" aria-label="ARK Repo Tracer, home">
+                <span class="mark"></span><span class="wordmark"><b>ARK</b> Repo Tracer</span>
+            </a>
+            <nav aria-label="Site">
+                <a href="~/#how">How it works</a>
+                <a href="~/#handling">Your code</a>
+                <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <main>
+        @RenderBody()
+    </main>
+
+    <footer class="site no-print">
+        <div class="wrap">
+            <span><b>ARK</b> Repo Tracer @TraceEngine.Version · reads a repository once, keeps the report, deletes the rest.</span>
+            <span>Scores are a reading of the history, not a verdict on the people in it.</span>
+        </div>
+    </footer>
+
+    <form id="csrf" hidden>@Html.AntiForgeryToken()</form>
+    <div id="tip" role="status" aria-live="polite"></div>
+    <script src="~/js/site.js" asp-append-version="true"></script>
+</body>
+</html>

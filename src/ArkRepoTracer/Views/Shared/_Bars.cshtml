@@ -1,0 +1,22 @@
+@model BarList
+@{
+    var max = Model.Max ?? (Model.Rows.Count == 0 ? 1 : Math.Max(1e-9, Model.Rows.Max(r => r.Value)));
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+}
+@if (Model.Rows.Count == 0)
+{
+    <p class="empty">Nothing to show.</p>
+}
+else
+{
+    <div class="bars @Model.Tone">
+        @foreach (var row in Model.Rows)
+        {
+            <div class="r">
+                <span class="@(row.Mono ? "path" : "plain")" title="@row.Label"><bdi>@row.Label</bdi>@if (row.Sub is not null) {<small>@row.Sub</small>}</span>
+                <div class="t"><i style="width:@((100 * Math.Min(row.Value, max) / max).ToString("0.#", inv))%"></i></div>
+                <span class="v">@row.Display</span>
+            </div>
+        }
+    </div>
+}

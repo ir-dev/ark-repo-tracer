@@ -1,0 +1,47 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var total = Math.Max(1, r.Story.Eras.Sum(e => e.Months));
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+}
+<section class="section" id="story">
+    <header><h2>The story so far</h2><p>The history cut into eras by how busy each month was, with the moments that mark it.</p></header>
+    <div class="grid g3">
+        <div class="card span2">
+            <div class="card-head"><div><h3>Eras</h3><p>@Fmt.MonthLabel(r.Story.Eras.FirstOrDefault()?.From ?? "") to @Fmt.MonthLabel(r.Story.Eras.LastOrDefault()?.To ?? ""). Width is time.</p></div></div>
+            <div class="eras" role="img" aria-label="Eras of the repository in order">
+                @foreach (var e in r.Story.Eras)
+                {
+                    <div class="era @e.Kind" style="flex:@(e.Months.ToString(inv)) 1 0" data-tip="@e.Name · @Fmt.MonthLabel(e.From) to @Fmt.MonthLabel(e.To) · @e.Commits.ToString("N0") commits">@(100.0 * e.Months / total >= 12 ? e.Name : "")</div>
+                }
+            </div>
+            <div class="era-list">
+                @foreach (var e in r.Story.Eras)
+                {
+                    <div class="era-item">
+                        <span class="era-dot @e.Kind"></span>
+                        <div><b>@e.Name</b> <span class="muted small">@Fmt.MonthLabel(e.From)@(e.From == e.To ? "" : " to " + Fmt.MonthLabel(e.To))</span><p>@e.Blurb</p></div>
+                    </div>
+                }
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Fingerprint</h3><p>The whole life as a ring, clockwise from the first commit. Long spokes were busy times.</p></div></div>
+            <div style="display:grid;place-items:center;padding:6px 0 10px">@Charts.Fingerprint(r.Fun.Fingerprint, 190)</div>
+            <dl class="dl">
+                <dt>Longest streak</dt><dd>@r.Activity.LongestStreakDays days</dd>
+                <dt>Longest silence</dt><dd>@r.Activity.LongestGapDays.ToString("N0") days</dd>
+                <dt>Busiest day</dt><dd>@(r.Activity.BusiestDay ?? "—") (@r.Activity.BusiestDayCommits)</dd>
+            </dl>
+        </div>
+    </div>
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h3>Milestones</h3></div></div>
+        <ol class="timeline">
+            @foreach (var m in r.Story.Milestones)
+            {
+                <li><time datetime="@m.Date.ToString("yyyy-MM-dd")">@Fmt.Date(m.Date)</time><b>@m.Title</b><span>@m.Detail @if (m.Sha is not null) {<code>@m.Sha</code>}</span></li>
+            }
+        </ol>
+    </div>
+</section>

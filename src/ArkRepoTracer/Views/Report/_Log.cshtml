@@ -1,0 +1,52 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var f = r.Fun;
+    var maxWord = f.Words.Count == 0 ? 1 : f.Words.Max(w => w.Count);
+    int Size(int count) => Math.Clamp((int)Math.Ceiling(5.0 * Math.Sqrt(count) / Math.Sqrt(maxWord)), 1, 5);
+}
+<section class="section" id="log">
+    <header><h2>The ship's log</h2><p>The lighter side of the same data. None of it moves the score.</p></header>
+
+    @if (f.Awards.Count > 0)
+    {
+        <div class="awards">
+            @foreach (var a in f.Awards)
+            {
+                <div class="award"><span class="t">@a.Title</span><b>@a.Person</b><span>@a.Detail</span></div>
+            }
+        </div>
+    }
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>What the log talks about</h3><p>The most used words in commit subjects.</p></div></div>
+            @if (f.Words.Count == 0)
+            {
+                <p class="empty">Too few commits to pick out words.</p>
+            }
+            else
+            {
+                <div class="cloud">@foreach (var w in f.Words) {<span class="w@(Size(w.Count))" data-tip="@w.Count.ToString("N0") times">@w.Word</span> }</div>
+            }
+            @if (f.Emoji.Count > 0)
+            {
+                <p style="margin-top:14px">@foreach (var e in f.Emoji) {<span class="chip">@e.Word × @e.Count.ToString("N0")</span> }</p>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Mood of the log</h3><p>@f.FrustratedCommits.ToString("N0") commit subjects sigh, swear or say "finally". @f.JoyfulCommits.ToString("N0") celebrate.</p></div></div>
+            @if (f.SaltyExamples.Count > 0)
+            {
+                <ul class="promise" style="margin-top:0">@foreach (var s in f.SaltyExamples) {<li>“@s”</li>}</ul>
+            }
+            <h3 style="margin-top:16px">Records</h3>
+            <dl class="dl" style="margin-top:8px">
+                @foreach (var rec in f.Records)
+                {
+                    <dt>@rec.Label</dt><dd>@rec.Value <span class="muted small" style="font-weight:400">@rec.Detail</span></dd>
+                }
+            </dl>
+        </div>
+    </div>
+</section>

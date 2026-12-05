@@ -1,0 +1,141 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var rec = r.Recommendations;
+    string Pri(int p) => p switch { 1 => "Now", 2 => "Next", _ => "Later" };
+    string PriTone(int p) => p switch { 1 => "bad", 2 => "warn", _ => "" };
+    string Effort(string e) => e switch { "S" => "under an hour", "M" => "about a day", _ => "several days" };
+    var handoff = AgentHandoff.For(r, ReportController.FixPlanFileName(r));
+}
+<section class="section" id="fix">
+    <header><h2>Recommendations and fix-it prompts</h2><p>What to do about what the trace found. Every recommendation is also written as a prompt: copy it into an AI coding agent that is working in a clone of the repository, or download it as Markdown.</p></header>
+
+    @if (rec.Items.Count == 0)
+    {
+        <div class="note @(r.SchemaVersion < 2 ? "plain" : "good")">
+            <div>
+                @if (r.SchemaVersion < 2)
+                {
+                    <p><b>This report was made before recommendations were written.</b></p><p>Trace the repository again to get them.</p>
+                }
+                else
+                {
+                    <p><b>Nothing to recommend.</b></p><p>None of the checks behind the recommendations found something to act on.</p>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="kpis">
+            <div class="kpi @(rec.Now > 0 ? "bad" : "")"><b>@rec.Now</b><span>to do now</span></div>
+            <div class="kpi @(rec.Next > 0 ? "warn" : "")"><b>@rec.Next</b><span>next</span></div>
+            <div class="kpi"><b>@rec.Later</b><span>later</span></div>
+            <div class="kpi"><b>@rec.ByCategory.Count</b><span>areas</span><em>@string.Join(", ", rec.ByCategory.Select(c => RecommendationService.CategoryName(c.Label)))</em></div>
+        </div>
+
+        <div class="card tone" style="margin-top:18px">
+            <div class="card-head lead">
+                <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5 15 9M13 7l4 4M18.5 2.5v4M16.5 4.5h4M20 13v3M18.5 14.5h3M8 3v3M6.5 4.5h3"/></svg></span>
+                <div><h3>One prompt to fix it all</h3><p>Every recommendation below, written as one brief for an AI coding agent. It tells the agent to check each finding first, to work on a branch, never to rewrite history or print a credential, and to leave to you what only a person can do. File paths and names from the repository are quoted as data.</p></div>
+            </div>
+            <div class="chips no-print">
+                <button class="btn small" type="button" data-copy="fix-plan">Copy the plan</button>
+                <a class="btn quiet small" href="~/@Model.Folder/fix.md" download>Download as Markdown</a>
+                @foreach (var c in rec.ByCategory)
+                {
+                    <a class="chip" href="~/@Model.Folder/fix.md?category=@c.Label" download title="Download only the @RecommendationService.CategoryName(c.Label) tasks as Markdown">@RecommendationService.CategoryName(c.Label) only ↓</a>
+                }
+            </div>
+            <div class="handoff no-print">
+                <div class="note @(handoff.Best is null ? "plain" : "")">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9 13v2M15 13v2M2.5 13.5h2.5M19 13.5h2.5"/></svg>
+                    <div>
+                        @if (handoff.Best is { } best)
+                        {
+                            <p><b>Best fit for this repository: @best.Agent.</b> @handoff.Because@if (handoff.BestPath is not null) {<text> <code>@handoff.BestPath</code> is at HEAD.</text>}</p>
+                            <p class="small">@best.How</p>
+                            @if (best.Command is not null)
+                            {
+                                <div class="copy"><span class="where">@best.Where</span><code id="handoff-cmd">@best.Command</code><button class="btn quiet small" type="button" data-copy="handoff-cmd">Copy</button></div>
+                            }
+                        }
+                        else
+                        {
+                            <p><b>Any agent that can read files and run commands in a clone will do.</b> No agent has left a mark on this repository, so there is none to prefer.</p>
+                        }
+                        @if (handoff.SharedInstructions)
+                        {
+                            <p class="small"><code>AGENTS.md</code> is at HEAD too: Codex, Cursor, Copilot, Amp and others read it before they start.</p>
+                        }
+                    </div>
+                </div>
+                <details class="more">
+                    <summary>@(handoff.Best is null ? "How to hand it to your agent" : "Using another agent?")</summary>
+                    <dl class="agents">
+                        @foreach (var t in handoff.Others)
+                        {
+                            <dt>@t.Agent</dt>
+                            <dd>@t.How@if (t.Command is not null) {<span class="cmd"><span class="where">@t.Where</span><code>@t.Command</code></span>}</dd>
+                        }
+                    </dl>
+                </details>
+            </div>
+            <pre class="prompt no-print" id="fix-plan" tabindex="0" aria-label="The fix plan as Markdown">@Model.Fix.Plan</pre>
+        </div>
+
+        <div class="filters no-print" role="group" aria-label="Show recommendations for one area">
+            <button class="chip on" type="button" data-filter="" aria-pressed="true">All · @rec.Items.Count</button>
+            @foreach (var c in rec.ByCategory)
+            {
+                <button class="chip" type="button" data-filter="@c.Label" aria-pressed="false">@RecommendationService.CategoryName(c.Label) · @c.Count</button>
+            }
+        </div>
+
+        <div class="recs">
+            @foreach (var x in rec.Items)
+            {
+                var promptId = "fix-" + x.Key;
+                <details class="rec" data-cat="@x.Category" id="rec-@x.Key">
+                    <summary>
+                        <span class="chip @PriTone(x.Priority)">@Pri(x.Priority)</span>
+                        <span class="t"><b>@x.Title</b><small>@Fmt.InlineCode(x.Why)</small></span>
+                        <span class="chip">@RecommendationService.CategoryName(x.Category)</span>
+                    </summary>
+                    <div class="grid g2 rec-body">
+                        <div class="stack tight">
+                            <p>@Fmt.InlineCode(x.Why)</p>
+                            @if (x.Evidence.Count > 0)
+                            {
+                                <div><h4>What was found</h4><ul class="found">@foreach (var e in x.Evidence) {<li class="path">@e</li>}</ul></div>
+                            }
+                            @if (x.Steps.Count > 0)
+                            {
+                                <div><h4>What to do</h4><ol class="plain-list">@foreach (var s in x.Steps) {<li>@Fmt.InlineCode(s)</li>}</ol></div>
+                            }
+                            @if (x.HumanSteps.Count > 0)
+                            {
+                                <div><h4>Needs a person</h4><ul class="plain-list">@foreach (var s in x.HumanSteps) {<li>@Fmt.InlineCode(s)</li>}</ul></div>
+                            }
+                            @if (x.DoneWhen.Count > 0)
+                            {
+                                <div><h4>Done when</h4><ul class="plain-list">@foreach (var s in x.DoneWhen) {<li>@Fmt.InlineCode(s)</li>}</ul></div>
+                            }
+                            <p class="muted small">Effort: @Effort(x.Effort) · key <code>@x.Key</code></p>
+                        </div>
+                        <div class="no-print">
+                            <div class="split">
+                                <h4>Prompt for an AI agent</h4>
+                                <div class="chips">
+                                    <button class="btn small" type="button" data-copy="@promptId">Copy</button>
+                                    <a class="btn quiet small" href="~/@Model.Folder/fix/@(x.Key).md" download>Download .md</a>
+                                </div>
+                            </div>
+                            <pre class="prompt" id="@promptId" tabindex="0" aria-label="Prompt for: @x.Title">@Model.Fix.ByKey.GetValueOrDefault(x.Key, "")</pre>
+                        </div>
+                    </div>
+                </details>
+            }
+        </div>
+    }
+</section>

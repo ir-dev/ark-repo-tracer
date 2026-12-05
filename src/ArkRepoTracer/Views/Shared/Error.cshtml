@@ -1,0 +1,10 @@
+@model ErrorViewModel
+@{ ViewData["Title"] = Model.Title; ViewData["NoIndex"] = true; }
+<div class="wrap narrow" style="padding-top:72px">
+    <div class="card tone warn">
+        <p class="muted small num">@Model.Status</p>
+        <h1>@Model.Title</h1>
+        <p style="margin-top:10px">@Model.Message</p>
+        <p style="margin-top:20px"><a class="btn" href="~/">Trace a repository</a></p>
+    </div>
+</div>

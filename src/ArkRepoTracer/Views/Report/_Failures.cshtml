@@ -1,0 +1,132 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var f = r.Reliability;
+    string[] days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    string Glyph(string w) => w switch { "calm" => "☀", "breeze" => "⛅", "rough" => "🌧", "storm" => "⛈", _ => "·" };
+    string Weather(string w) => w switch { "calm" => "Calm", "breeze" => "Breeze", "rough" => "Rough", "storm" => "Storm", _ => "Still" };
+    var ci = f.Ci;
+    var ciTone = !ci.RunsAvailable ? (ci.Systems.Count == 0 ? "bad" : "") : ci.SuccessPct >= 85 ? "good" : ci.SuccessPct >= 70 ? "warn" : "bad";
+}
+<section class="section" id="failures">
+    <header><h2>Errors, warnings and failures</h2><p>What went wrong and had to be put right: changes backed out, quick corrections, files that keep breaking, and the pipeline's own record.</p></header>
+
+    <div class="kpis">
+        <div class="kpi @(f.FixPct > 50 ? "bad" : f.FixPct > 35 ? "warn" : "")"><b>@Fmt.Pct(f.FixPct)</b><span>of commits are fixes</span></div>
+        <div class="kpi @(f.RevertPct > 3 ? "bad" : f.RevertPct > 1 ? "warn" : "good")"><b>@f.Reverts.ToString("N0")</b><span>reverts (@Fmt.Pct(f.RevertPct))</span><em>@(f.MedianHoursToRevert is { } h ? "bad changes lived " + Fmt.Hours(h) + ", median" : "")</em></div>
+        <div class="kpi @(f.OopsPct > 12 ? "bad" : f.OopsPct > 5 ? "warn" : "")"><b>@f.Oops.ToString("N0")</b><span>quick corrections (@Fmt.Pct(f.OopsPct))</span><em>same person, same files, within 30 minutes</em></div>
+        <div class="kpi @(f.ConflictMarkersAtHead > 0 ? "bad" : f.ConflictMarkerCommits > 0 ? "warn" : "good")"><b>@f.ConflictMarkerCommits.ToString("N0")</b><span>commits with merge conflict markers</span><em>@f.ConflictMarkersAtHead still at HEAD</em></div>
+        <div class="kpi"><b>@f.RewrittenCommits.ToString("N0")</b><span>commits rebased or amended a day later</span><em>@f.ClockSkewCommits clock skews · @f.FutureDatedCommits future-dated</em></div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h3>Stability forecast, in hindsight</h3><p>Each quarter read as weather from its share of fixes and reverts.</p></div></div>
+        <div class="heat-scroll">
+            <div class="weather" style="min-width:@(f.Stability.Count * 34)px">
+                @foreach (var s in f.Stability)
+                {
+                    <div class="w-@s.Weather" data-tip="@s.Quarter · @Weather(s.Weather) · @s.Commits.ToString("N0") commits · @Fmt.Pct(s.FixPct) fixes · @Fmt.Pct(s.RevertPct) reverts"><span aria-hidden="true">@Glyph(s.Weather)</span><small>@s.Quarter[2..]</small></div>
+                }
+            </div>
+        </div>
+        <div class="legend">
+            <span><span class="chip good">☀ Calm</span> under 20% fixes</span><span><span class="chip fair">⛅ Breeze</span> 20–35%</span>
+            <span><span class="chip warn">🌧 Rough</span> 35–50%</span><span><span class="chip bad">⛈ Storm</span> over 50% fixes or 5% reverts</span><span><span class="chip">· Still</span> under 5 commits</span>
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Fix magnets</h3><p>Files that attract fix after fix. The first place a test or a redesign pays back.</p></div></div>
+            @if (f.FixMagnets.Count == 0)
+            {
+                <p class="empty">No file has been fixed three times or more.</p>
+            }
+            else
+            {
+                <partial name="_Bars" model="@(new BarList(f.FixMagnets.Take(10).Select(x => new BarRow(x.Path, x.FixCommits, $"{x.FixCommits} fixes", $"{Fmt.Pct(x.FixPct)} of {x.Commits:N0} changes", true)).ToList(), "c2"))" />
+            }
+        </div>
+        <div class="card tone @ciTone">
+            <div class="card-head"><div><h3>The pipeline</h3><p>@(ci.Systems.Count > 0 ? "Configured: " + string.Join(", ", ci.Systems) + "." : "No CI configuration in the repository.")</p></div></div>
+            @if (ci.RunsAvailable)
+            {
+                <div class="kpis">
+                    <div class="kpi @ciTone"><b>@Fmt.Pct(ci.SuccessPct)</b><span>of the last @ci.Runs runs passed</span></div>
+                    <div class="kpi"><b>@(ci.MedianMinutes is { } min ? min.ToString("0.#") + " min" : "—")</b><span>median run</span></div>
+                </div>
+                <p class="small muted" style="margin:12px 0 6px">Most recent runs, newest first</p>
+                <div class="chips" role="img" aria-label="Recent run results">
+                    @foreach (var run in ci.Recent.Take(40))
+                    {
+                        <span class="chip @(run == "success" ? "good" : run == "failure" ? "bad" : "")" data-tip="@run">@(run == "success" ? "✓" : run == "failure" ? "✕" : "–")</span>
+                    }
+                </div>
+                @if (ci.Workflows.Count > 0)
+                {
+                    <div class="table-wrap" style="margin-top:12px">
+                        <table>
+                            <thead><tr><th>Workflow</th><th class="n">Runs</th><th class="n">Passing</th><th>Latest</th></tr></thead>
+                            <tbody>
+                                @foreach (var w in ci.Workflows.Take(6))
+                                {
+                                    <tr><td>@w.Name</td><td class="n">@w.Runs</td><td class="n">@Fmt.Pct(w.SuccessPct)</td><td><span class="chip @(w.Last == "success" ? "good" : w.Last == "failure" ? "bad" : "")">@w.Last</span></td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="muted">@ci.Note</p>
+            }
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Reverts</h3><p>The most recent changes that were backed out, and how long each had been in.</p></div></div>
+            @if (f.RevertList.Count == 0)
+            {
+                <div class="note good"><div><p>Nothing in the history was reverted.</p></div></div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <tbody>
+                            @foreach (var x in f.RevertList.Take(8))
+                            {
+                                <tr><td><code>@x.Sha</code></td><td>@x.Subject<small>@x.Author · @Fmt.Date(x.Date)@(x.RevertedSha is not null ? " · undoes " + x.RevertedSha : "")</small></td><td class="n">@(x.HoursToRevert is { } hrs ? "after " + Fmt.Hours(hrs) : "")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>When fixes land</h3><p>Fix commits by weekday, in the author's local time.</p></div></div>
+            @Charts.Columns(f.FixesByWeekday.Select((v, i) => (days[i], (double)v)).ToList(), "fixes", "Fix commits by weekday", 160, "c2")
+            @if (f.OopsExamples.Count > 0)
+            {
+                <h3 style="margin-top:14px">Recent quick corrections</h3>
+                <div class="table-wrap">
+                    <table>
+                        <tbody>
+                            @foreach (var x in f.OopsExamples.Take(4))
+                            {
+                                <tr><td><code>@x.Sha</code></td><td>@x.Subject<small>@x.Author · @Fmt.Date(x.Date)</small></td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            @if (f.ConflictMarkerExamples.Count > 0)
+            {
+                <h3 style="margin-top:14px">Commits that carried conflict markers</h3>
+                <p class="small">@foreach (var x in f.ConflictMarkerExamples) {<code>@x.Sha</code> <span class="muted">@Fmt.Date(x.Date)</span> }</p>
+            }
+        </div>
+    </div>
+</section>

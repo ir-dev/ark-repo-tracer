@@ -1,0 +1,138 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var p = r.People;
+    var bf = p.BusFactor;
+    var humans = p.Contributors.Where(c => !c.IsBot).ToList();
+    var busTone = p.TotalPeople <= 1 || bf.Value <= 1 ? "bad" : bf.Value <= 3 ? "warn" : "good";
+    string Initials(string name)
+    {
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? "?" : parts.Length == 1 ? parts[0][..Math.Min(2, parts[0].Length)].ToUpperInvariant() : (parts[0][..1] + parts[^1][..1]).ToUpperInvariant();
+    }
+}
+<section class="section" id="people">
+    <header><h2>People</h2><p>Who built this, who still carries it, and how much of it would be orphaned if they left.@(p.MergedIdentities > 0 ? $" {p.MergedIdentities:N0} name and address variants were folded into the people they belong to." : "")</p></header>
+
+    <div class="kpis">
+        <div class="kpi"><b>@p.TotalPeople.ToString("N0")</b><span>people</span><em>@p.Active90 active in the last 90 days</em></div>
+        <div class="kpi @busTone"><b>@bf.Value</b><span>bus factor</span><em>people who must leave before half the code has no author</em></div>
+        <div class="kpi"><b>@Fmt.Pct(p.Top1Pct)</b><span>of commits by the top person</span><em>top three: @Fmt.Pct(p.Top3Pct)</em></div>
+        <div class="kpi"><b>@p.Newcomers12Months.ToString("N0")</b><span>joined in the last year</span></div>
+        <div class="kpi"><b>@Fmt.Pct(p.OneAndDonePct)</b><span>committed once and never again</span></div>
+        <div class="kpi"><b>@p.Gini.ToString("0.00")</b><span>inequality of commits (Gini)</span><em>0 is even, 1 is one person</em></div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card tone @busTone">
+            <div class="card-head"><div><h3>Bus factor: @bf.Value</h3><p>Authorship per file by the degree-of-authorship model (Avelino et al.), over @bf.FilesConsidered.ToString("N0") source files.</p></div></div>
+            @if (bf.People.Count > 0)
+            {
+                <p>Without <b>@string.Join(", ", bf.People)</b>, more than half of the source files would have nobody left who authored them. Together they author @Fmt.Pct(bf.CoveredPct) of the files.</p>
+            }
+            else
+            {
+                <p class="muted">There were too few source files to work out authorship.</p>
+            }
+            <dl class="dl" style="margin-top:14px">
+                <dt>Files only one person has ever touched</dt><dd>@Fmt.Pct(bf.SingleAuthorPct)</dd>
+                <dt>Files whose authors have all been silent for a year</dt><dd>@Fmt.Pct(bf.OrphanedPct)</dd>
+            </dl>
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Orphaned code</h3><p>The largest files whose every author has gone quiet for over a year.</p></div></div>
+            @if (bf.Orphans.Count == 0)
+            {
+                <div class="note good"><div><p>No orphaned files: everything has at least one author who is still around.</p></div></div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>File</th><th class="n">Lines</th><th>Last author</th><th class="n">Silent for</th></tr></thead>
+                        <tbody>
+                            @foreach (var f in bf.Orphans.Take(8))
+                            {
+                                <tr><td class="path">@f.Path</td><td class="n">@f.Lines.ToString("N0")</td><td>@f.Owner</td><td class="n">@((f.OwnerIdleDays / 365.25).ToString("0.#")) y</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h3>Contributors</h3><p>Click a column to sort. The sparkline is the last 24 months of the repository's life.</p></div></div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th data-sort="s">Person</th><th class="n" data-sort="n">Commits</th><th class="n" data-sort="n">Share</th><th class="n" data-sort="n">Added</th><th class="n" data-sort="n">Deleted</th>
+                        <th class="n" data-sort="n">Files authored</th><th data-sort="s">Mostly in</th><th data-sort="n">Active</th><th>Last 24 months</th><th data-sort="s">Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var c in p.Contributors.Take(30))
+                    {
+                        <tr>
+                            <td data-v="@c.Name">
+                                <div class="who">
+                                    <span class="avatar" aria-hidden="true">@Initials(c.Name)</span>
+                                    <div>
+                                        <b>@c.Name @if (c.IsBot) {<span class="chip">bot</span>}</b>
+                                        <small>@c.Email@(c.Aliases > 1 ? $" · {c.Aliases} aliases" : "")@(c.TimeZone.Length > 0 ? " · " + c.TimeZone : "")@(c.AiCommits > 0 && !c.IsBot ? $" · {c.AiCommits:N0} commits with an AI agent" : "")</small>
+                                        @if (c.Badges.Count > 0)
+                                        {
+                                            <div class="chips" style="margin-top:4px">@foreach (var b in c.Badges.Take(4)) {<span class="chip plum">@b</span>}</div>
+                                        }
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="n" data-v="@c.Commits">@c.Commits.ToString("N0")</td>
+                            <td class="n" data-v="@c.SharePct.ToString(System.Globalization.CultureInfo.InvariantCulture)">@Fmt.Pct(c.SharePct)</td>
+                            <td class="n plus" data-v="@c.Added">+@Fmt.Compact(c.Added)</td>
+                            <td class="n minus" data-v="@c.Deleted">−@Fmt.Compact(c.Deleted)</td>
+                            <td class="n" data-v="@c.OwnedFiles">@c.OwnedFiles.ToString("N0")</td>
+                            <td data-v="@c.TopArea"><span class="path">@c.TopArea</span><small>@c.TopLanguage</small></td>
+                            <td data-v="@c.First.ToUnixTimeSeconds()">@Fmt.Date(c.First)<small>to @Fmt.Date(c.Last) · @c.ActiveDays.ToString("N0") days</small></td>
+                            <td>@Charts.Spark(c.Spark)</td>
+                            <td data-v="@c.Status"><span class="chip @(c.Status == "active" ? "good" : c.Status == "occasional" ? "fair" : c.Status == "dormant" ? "warn" : "")">@c.Status</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (p.Contributors.Count > 30)
+        {
+            <p class="muted small" style="margin-top:10px">Showing the top 30 of @p.Contributors.Count.ToString("N0"). The JSON export has the first 200.</p>
+        }
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Arrivals and departures</h3><p>Per quarter: people making their first commit, and people whose last commit it was (and who have been gone six months).</p></div></div>
+            @Charts.Diverging(p.Quarterly.Select(q => q.Quarter).ToList(), p.Quarterly.Select(q => (double)q.Joined).ToList(), p.Quarterly.Select(q => (double)q.Left).ToList(), "joined", "left", "People joining and leaving per quarter")
+            <div class="legend"><span><i class="bg-pos"></i>Joined</span><span><i class="bg-neg"></i>Left</span></div>
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>People active per quarter</h3><p>Distinct people with at least one commit.</p></div></div>
+            @Charts.Columns(p.Quarterly.Select(q => (q.Quarter, (double)q.Active)).ToList(), "people", "People active per quarter", 190, "c1", Math.Max(1, p.Quarterly.Count / 8))
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Where people commit from</h3><p>By e-mail domain: a rough map of employers and of personal accounts.</p></div></div>
+            <partial name="_Bars" model="@(new BarList(p.Domains.Select(d => new BarRow(d.Domain, d.People, d.People.ToString("N0"), $"{d.Commits:N0} commits")).ToList(), "c7"))" />
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Who works with whom</h3><p>Pairs of people who have changed the same source files.@(p.CoAuthoredCommits > 0 ? $" {p.CoAuthoredCommits:N0} commits carry a Co-authored-by line." : "")</p></div></div>
+            <partial name="_Bars" model="@(new BarList(p.Collaboration.Take(8).Select(c => new BarRow($"{c.A} + {c.B}", c.SharedFiles, c.SharedFiles.ToString("N0"), "shared files")).ToList(), "c3"))" />
+            @if (p.BotNames.Count > 0)
+            {
+                <p class="muted small" style="margin-top:12px">Bots (@Fmt.Pct(p.BotCommitPct) of commits, left out of the people measures): @string.Join(", ", p.BotNames)</p>
+            }
+        </div>
+    </div>
+</section>

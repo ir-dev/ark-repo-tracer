@@ -1,0 +1,65 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var h = r.Hygiene;
+    var b = h.Branches;
+    var tone = h.ChecklistScore >= 80 ? "good" : h.ChecklistScore >= 60 ? "warn" : "bad";
+}
+<section class="section" id="hygiene">
+    <header><h2>Repository hygiene</h2><p>The things a well-kept repository has, and the things it should not.</p></header>
+    <div class="grid g2">
+        <div class="card tone @tone">
+            <div class="card-head"><div><h3>Checklist: @h.ChecklistScore%</h3><p>Weighted by how much each item matters.</p></div></div>
+            <ul class="checks">
+                @foreach (var c in h.Checklist)
+                {
+                    <li><span class="@(c.Present ? "ok" : "no")" aria-label="@(c.Present ? "present" : "missing")">@(c.Present ? "✓" : "✕")</span><div>@c.Label<small>@(c.Present ? c.Detail : c.Why)</small></div></li>
+                }
+            </ul>
+        </div>
+        <div class="stack">
+            <div class="card">
+                <div class="card-head"><div><h3>Files that should not be here</h3><p>Build output, editor state and OS droppings committed to the tree.</p></div></div>
+                @if (h.JunkFiles == 0)
+                {
+                    <div class="note good"><div><p>None. The tree is clean.</p></div></div>
+                }
+                else
+                {
+                    <partial name="_Bars" model="@(new BarList(h.JunkKinds.Select(k => new BarRow(k.Path, k.Count, k.Count.ToString("N0"))).ToList(), "c8"))" />
+                    <p class="muted small path" style="margin-top:10px">@string.Join(" · ", h.JunkExamples.Take(5))</p>
+                }
+            </div>
+            <div class="card">
+                <div class="card-head"><div><h3>Odds and ends</h3></div></div>
+                <dl class="dl">
+                    <dt>Default branch</dt><dd>@r.Repo.DefaultBranch</dd>
+                    <dt>Submodules</dt><dd>@h.Submodules</dd>
+                    <dt>Git LFS</dt><dd>@(h.UsesLfs ? "in use" : "not used")</dd>
+                    <dt>Commits on the default branch</dt><dd>@r.Overview.CommitsOnDefaultBranch.ToString("N0") of @r.Overview.Commits.ToString("N0")</dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h3>Branches: @b.Total</h3><p>Besides the default: @b.Merged merged and safe to delete, @b.Unmerged not merged, @b.Stale idle for over 90 days.</p></div></div>
+        @if (b.Items.Count == 0)
+        {
+            <p class="empty">Only the default branch exists.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th data-sort="s">Branch (oldest first)</th><th data-sort="s">Last commit by</th><th data-sort="n">Last commit</th><th class="n" data-sort="n">Idle</th><th data-sort="s">State</th></tr></thead>
+                    <tbody>
+                        @foreach (var x in b.Items.Take(15))
+                        {
+                            <tr><td class="path">@x.Name</td><td>@x.Author</td><td data-v="@x.LastCommit.ToUnixTimeSeconds()">@Fmt.Date(x.LastCommit)</td><td class="n" data-v="@x.IdleDays">@x.IdleDays.ToString("N0") d</td><td>@if (x.Merged) {<span class="chip good">merged</span>} else {<span class="chip warn">unmerged</span>}</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</section>

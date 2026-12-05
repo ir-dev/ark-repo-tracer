@@ -1,1 +1,392 @@
-# ark-repo-tracer
+# ARK Repo Tracer
+
+Paste a git repository. ARK Repo Tracer reads its whole history, from the first commit to the last, and gives
+back one report: who built it, how it is holding up, what went wrong along the way, and what is hiding in it.
+
+It is an ASP.NET Core MVC application with no database server and no front-end build: reports are files, and
+the host's own record of who asked for which trace is one SQLite file beside them. It needs the .NET 10 SDK
+and `git` 2.32 or newer.
+
+```bash
+dotnet run --project src/ArkRepoTracer
+```
+
+Open the address it prints, paste `owner/repo`, and wait a few seconds. A repository with 5,600 commits and
+840 contributors takes under ten seconds on a laptop.
+
+To debug it, open the folder in VS Code with the C# extension and press F5 (the `.vscode` folder has the launch
+configuration), or open `ArkRepoTracer.sln` in Visual Studio or Rider and start the `ArkRepoTracer` project.
+
+## What it does
+
+1. **Reads whatever you paste.** A browser link, an https or SSH clone URL, `owner/repo`, `owner/repo@branch`,
+   a `git clone …` or `gh repo clone …` command line, a Markdown link, a link to a file, issue or pull request,
+   a GitHub repository id, or a GitLab, Bitbucket, Azure DevOps, gist or self-hosted address.
+2. **Checks access without a credential.** It asks the host whether the repository is public. A token is never
+   sent to a repository that does not need one.
+3. **Borrows access when the repository is private.** You lend a read-only token, or approve a one-time code
+   on GitHub (the device flow). Either is held in memory for one clone and then discarded.
+4. **Traces every commit.** All branches and tags, every line ever added or removed, and the tree as it stands
+   today. The clone is then deleted. Only the report is kept.
+5. **Files the report under the repository's name.** `/github/owner/repo` always opens the newest report, and
+   `/github/owner/repo/ark-badge.svg` always shows the newest grade. See [Where a report lives](#where-a-report-lives).
+
+## What the report covers
+
+| Section | What is in it |
+|---|---|
+| **Badge** | The grade as a badge for the repository's README or for a web page, linked back to the report. See [The badge](#the-badge). |
+| **ARK score** | A grade from A+ to F over seven dimensions: security, reliability, maintainability, team resilience, vitality, craft and testing. Every point lost is listed with its reason, and the most valuable fixes are ranked. |
+| **Recommendations and fix-it prompts** | What to do about what was found, across security, CI/CD, testing, code quality, team, AI governance, releases, visibility, and promotion and community. Each recommendation gives the evidence, the steps, what only a person can do, and when it is done. Each one, and the whole plan, is also written as a prompt for an AI coding agent: copy it from the page or download it as Markdown. |
+| **The story** | The history cut into eras by how busy each month was, the milestones that mark it, and a fingerprint drawn from the rhythm of the commits. |
+| **Activity** | Commits per month, the working week hour by hour in each author's own time zone, the last year day by day, time zones, and release cadence from tags. |
+| **People** | Contributors with their aliases folded together, the bus factor (the degree-of-authorship model of Avelino et al.), orphaned code, arrivals and departures, who works with whom, and bots kept apart. |
+| **AI contribution** | Whether AI agents wrote part of the repository, which ones, and how much: the share of commits, of lines added, and an estimate of the source code at HEAD. The same checks as the rest of the report, on AI-declared commits and on the others, and the agent files the repository carries. |
+| **Code** | Languages, growth, hotspots (large files that change often), files in different modules that keep changing together, the age of the code, and the heaviest objects in history. |
+| **Quality of the work** | What the commits are for, commit size, message quality, whether tests change with the code, rework, TODO and FIXME debt over time, silenced warnings, and dependency upkeep. |
+| **Errors, warnings and failures** | Reverts and how long the bad change lived, quick corrections, files that attract fix after fix, committed merge conflicts, a stability "forecast" per quarter, and recent CI runs. |
+| **Secrets and security** | Credentials in any commit ever made, including ones deleted long ago, marked live or buried; credential files; signed commits; security policy and dependency bots. |
+| **Hygiene** | A weighted checklist (README, licence, CI, tests, lockfile and more), committed build output, and stale branches. |
+| **The ship's log** | Awards for the crew, the mood of the commit messages, and records. |
+
+A report can be printed or saved as PDF, and exported as Markdown or JSON. The fix plan downloads as Markdown
+too: all of it, one area (`?category=security`), or one recommendation. The browser that started a trace can
+delete its report from the report's own page.
+
+## Where a report lives
+
+A report has the same address in the browser and on disk. Every trace of a repository gets a folder of its
+own, named after the moment the report was made, so earlier reports stay where they were.
+
+```
+https://HOST/github/owner/repo                          the newest report (a redirect)
+https://HOST/github/owner/repo/ark-badge.svg            the badge: always the newest grade
+https://HOST/github/owner/repo/ark-badge.js             the badge as one script tag
+https://HOST/github/owner/repo/report/20261205-143015-12345/
+    report.html      the report
+    report.json      everything in it, as data
+    report.md        a summary
+    fix.md           the fix plan (?category=security for one area)
+    fix/{key}.md     one recommendation as a prompt
+```
+
+- **The stamp** is UTC, `yyyyMMdd-HHmmss-fffff`: date, time, and five decimals of a second (10 microseconds).
+  It sorts by time. Two traces of one repository that finish inside the same 10 microseconds get consecutive
+  stamps.
+- **The first segment names the host.** `github`, `gitlab`, `bitbucket`, `azure` and `gist` are the hosted
+  services; any other host is spelled out, as in `/git/code.example.org/team/repo`. Names are lower-cased,
+  and letter case in an address does not matter.
+- **On disk** the same tree sits under `Tracer:DataPath`, in `reports/`. Each report folder holds
+  `report.json` and a small `card.json`; the pages and exports are drawn from `report.json` when asked for,
+  so a report always shows in the current layout. Beside the report folders, `badge.json` holds the newest
+  grade.
+- **A repository that needed a credential is never filed under its name.** Its reports live at
+  `/private/{128 random bits}/…`, with the same folders below. The key is made the first time the repository
+  is traced and belongs to it from then on (the host keeps the pairing, see
+  [What the host records](#what-the-host-records)), so every later trace lands at the same address. Otherwise
+  anyone who could type a private repository's name would learn that it exists and how it scored.
+- **Its badge has a second key, at `/badge/{128 random bits}/ark-badge.svg`** (and `.js`). Nothing else
+  lives there, and there is no way from that key to the first. See [The badge](#the-badge).
+
+## The badge
+
+A repository has one badge, at one address, and it always shows the grade of the newest trace. Paste it once;
+trace again whenever you like. The top of every report page has the badge, a choice of layout and size, and the
+three snippets below ready to copy with the host and the repository filled in.
+
+| Where it goes | What to paste |
+|---|---|
+| A README | `[![ARK score](https://HOST/github/OWNER/REPO/ark-badge.svg)](https://HOST/github/OWNER/REPO)` |
+| A web page, as an image | `<a href="https://HOST/github/OWNER/REPO"><img src="https://HOST/github/OWNER/REPO/ark-badge.svg" alt="ARK score"></a>` |
+| A web page, as a script | `<script async src="https://HOST/github/OWNER/REPO/ark-badge.js"></script>` |
+
+The image is plain HTML and runs nothing on the page. The script is one tag: it puts the image where the tag
+stands, at its size, with its alt text and the link. A page with a Content-Security-Policy has to allow the
+host under `img-src` for the image, and under `script-src` as well for the script.
+
+Layout and size are chosen in the address, on the `.svg` and on the `.js`:
+
+| Parameter | Values |
+|---|---|
+| `layout` | `horizontal` (the default): a pill that reads `ARK score`, then the grade on a small seal and the score, as in `85/100`, and sits in a row of badges. `vertical`: a card with the grade on a seal with ribbons, the score out of 100, the repository's name and the day it was traced. |
+| `size` | `s`, `m` (the default), `l`, `xl`, or a number of pixels: the height of a horizontal badge (12 to 80), the width of a vertical one (80 to 528). The other side follows. |
+
+`…/ark-badge.svg?layout=vertical&size=200` is a card 200 pixels wide; `…/ark-badge.svg?size=28` is a pill 28
+pixels high. A value that is not understood gives the default, so a mistyped address still shows a badge.
+
+A badge always has its evidence. Reports older than `Tracer:RetainReportsDays` are removed, except the
+newest report of each repository: that is the one the badge was made from, and it stays until a newer trace
+replaces it, so the badge's link always opens the report behind the grade. The badge reads "not traced" only
+for a repository that was never traced, or whose reports were all deleted by hand. The image is served with
+a five-minute cache, so a new trace shows up within minutes; GitHub's own image proxy may hold it a little
+longer.
+
+The badge of a private repository can be shown anywhere, because it gives away nothing but the grade:
+
+- **It has a key of its own.** `https://HOST/badge/{key}/ark-badge.svg` (and `.js`), with the same `layout`
+  and `size` options. The key is 128 random bits, made once for the repository and kept from trace to trace.
+  It is not the key of the reports, and neither can be worked out from the other.
+- **It does not link anywhere.** The snippets are the image alone (`![ARK score](…)`), and the script adds
+  no link. `/badge/{key}` itself answers nothing.
+- **It does not name the repository.** It carries a small padlock, and where the vertical card would show the
+  name it says "Private repository". The hover text says "a private repository".
+
+So a reader of the badge learns the grade, the score and the day of the trace. The report behind it is still
+kept, as for any badge, and is reached only through its own `/private/…` link. A report made before badges
+had their own key, or while the host's record could not be read, still offers its badge at
+`/private/{key}/ark-badge.svg`, linked to the report; tracing the repository again gives it the new kind.
+
+## How AI contribution is decided
+
+By evidence that is in git, and never by guessing from how the code looks. A commit counts as AI-declared when
+one of these holds, checked in this order:
+
+1. **Its author or committer is an agent's own account**, such as the Copilot coding agent or Devin.
+2. **A trailer names an agent**: `Co-authored-by:` with the agent's own address, or a disclosure of AI help
+   (`AI-assisted-by:`, or `Assisted-by:` / `Generated-by:` written as tool:model or saying AI itself; the
+   same trailers thanking a person or naming a script do not count).
+3. **The message carries the agent's own marker**, such as "Generated with Claude Code" or Aider's `aider:`
+   prefix.
+
+Agent files in the tree (`CLAUDE.md`, `AGENTS.md`, `.cursor/` and the like) show that a repository is set up
+for an agent. They are reported and never make a commit count. A person called Claude or Devin, and a commit
+that only mentions a tool, are not counted: names shared with people are matched by address, not by name.
+
+Three shares come out of that: commits, lines added (generated files, lockfiles and binaries left out), and an
+estimate of the source code at HEAD (for each file, the fraction of its added lines that AI-declared commits
+added, weighted by its size today). The level reads light under 10%, moderate under 35%, heavy under 65% and
+dominant above.
+
+Every rule, formula and threshold is in one file, `src/ArkRepoTracer/Services/AiContributionService.cs`,
+written to be read from top to bottom, and the running application lists the same rule book at `/method/ai`.
+Each report names the rules that fired and the commits behind them. To recognise a new agent, add one line to
+the rule list and raise `RuleBookVersion`. AI use does not move the ARK score in either direction.
+
+## What a fix-it prompt tells the agent
+
+Every prompt opens with the same ground rules: check that the finding still holds before changing anything,
+work on a branch per task, never rewrite history or change a repository setting, never print a credential, run
+the build and tests and report failures as they are, and leave to a person the steps marked for a person
+(revoking a key, turning on branch protection). File paths and names read from the repository are quoted as
+data, so a file named like an instruction cannot act as one. A credential is named by its reference, file and
+line, never by its value.
+
+## How a repository is handled
+
+A trace needs a copy of the repository for a short time. This is everything that happens to it.
+
+**While the trace runs**
+
+- One bare clone into a scratch folder. Nothing is checked out and no code from the repository is run.
+- `git` runs with the host's own configuration and credential helpers sealed off, hooks disabled, and every
+  protocol except https refused. A trace can only read what the visitor could read.
+- A lent credential is passed to one `git` process through its environment, bound to one host. It is never
+  put on a command line, written to disk, or logged. Redirects are not followed while it is attached.
+- Loopback, private, link-local and cloud metadata addresses are refused before any connection is made.
+- The credential is wiped as soon as the clone finishes. The rest of the trace reads the local copy.
+
+**Afterwards**
+
+- The clone is deleted before the report is stored, whether the trace finished, failed or was cancelled. The
+  folder is then looked for, and the report's access ledger says "checked: nothing of it is left" only when it
+  is gone.
+- If a deletion fails (a file still held open), the host tries again every minute until it succeeds.
+  Anything left by a crash is removed at the next start.
+- Deleting means removing the files. Nothing is overwritten first, and no application can promise that on a
+  modern disk. If recovery from the disk itself is a concern, point `Tracer:WorkPath` at a RAM disk or an
+  encrypted volume.
+- The report holds statistics, file paths, commit subjects and author names. A secret is shown as a short
+  lead (never more than a quarter of it) and its length; the value itself is never stored. E-mail addresses
+  are shortened to `x•••@domain`.
+- The report of a public repository is filed under the repository's name, and anyone who knows the name can
+  open it. The report of a repository that needed a credential is reachable only through a link with a 128-bit
+  random key, and is never listed. Report pages are sent with `no-store` and `noindex`, and no `Referer`
+  leaves the site.
+- A report filed by name can be deleted only from the browser that started its trace (a cookie holds the
+  proof; the report keeps only its hash). A report under a private key can be deleted by whoever has its link.
+- Every report carries an access ledger: when access was checked, when the credential was discarded, and
+  when the copy was deleted.
+- Reports older than `Tracer:RetainReportsDays` are removed. The newest report of each repository is kept
+  past that, as the evidence for its badge, until a newer trace replaces it or it is deleted by hand.
+
+## What the host records
+
+For whoever runs the host, every request for a trace is written to one SQLite file,
+`ark-repo-tracer.db` under `Tracer:DataPath`, through
+[Ark.Rapid.Database](https://www.nuget.org/packages/Ark.Rapid.Database). It is created on first start. No
+page shows it; it is read on the host.
+
+| Table | One row per | What it holds |
+|---|---|---|
+| `repos` | repository | `repo_id` and `badge_id` (two separate keys of 128 random bits, made once and never changed), `repo_key` (`github/owner/repo`), `provider`, `repo_host`, `repo_name`, `visibility` (`public` or `private`, as of the last request), `first_seen_utc`, `last_seen_utc`. |
+| `trace_log` | request for a trace | `requested_utc`, `outcome`, `client_ip`, `device` (a reading of the browser, such as `desktop · macOS · Chrome`), `user_agent` (as sent), `repo_id`, `repo_key`, `provider`, `visibility`, `access_mode` (`public`, `token`, `device`, `embedded`), `trace_id`, and once the trace has ended `finished_utc`, `duration_seconds`, `grade`, `score`, `report` (its folder) and `note` (why it failed or was refused). |
+
+`outcome` is `done`, `failed` or `cancelled` for a trace that ran (`queued` while it is waiting or running,
+`interrupted` if the host stopped before it ended), `reused` when nothing had been pushed and the last report
+was given again, `joined` when the repository was already being traced, and `refused` when the visitor's
+hourly budget or the queue was full. A request is recorded once the repository is known to be readable;
+pasted text that led nowhere is not.
+
+```bash
+# The last 50 requests: when, from where, with what, for which repository, and how it ended.
+sqlite3 -header -column App_Data/ark-repo-tracer.db \
+  "SELECT requested_utc, client_ip, device, repo_key, visibility, outcome, grade FROM trace_log ORDER BY id DESC LIMIT 50;"
+
+# Requests per address over the last seven days.
+sqlite3 -header -column App_Data/ark-repo-tracer.db \
+  "SELECT client_ip, COUNT(*) AS requests, COUNT(DISTINCT repo_key) AS repositories FROM trace_log
+   WHERE requested_utc >= datetime('now','-7 days') GROUP BY client_ip ORDER BY requests DESC;"
+```
+
+- **A repository's `repo_id` is the key of its private address.** A repository that needed a credential is
+  filed under `/private/{repo_id}`, which is why its reports keep one address. Public repositories get an id
+  too, as a stable name for the rows, but are addressed by name.
+- **Its `badge_id` is the key of its badge**, at `/badge/{badge_id}/ark-badge.svg`. This file is the only
+  place the two keys meet: the pairing is never sent to a visitor. If a private repository turns public, its
+  badge address goes on working and shows the public badge.
+- **The address is the one the connection shows.** Behind a reverse proxy that is the proxy, unless
+  `Tracer:TrustForwardedHeaders` is on.
+- **The file names private repositories and holds their keys.** Treat it like the reports themselves. Its
+  rows are kept until someone removes them; `Tracer:RetainReportsDays` does not apply to it.
+- **The record never stands in a trace's way.** If the file cannot be written, the failure is logged, the
+  trace runs, and a private repository's report is filed under a key of its own, as if seen for the first
+  time.
+
+## What a trace asks of the repository's host
+
+The same few requests, whether the repository has ten commits or a million. Commits, diffs and files are
+never fetched through an API: they are read from the one clone.
+
+| Request | How often |
+|---|---|
+| `git ls-remote` | Once to check access (twice when a credential is tried). |
+| `git clone --bare` | Once per trace. One download, never retried on failure. |
+| Repository facts (REST) | Once per access check. |
+| Last hundred CI runs (REST) | Once per trace. |
+
+On top of that, the host is kept from being asked more than it needs to be:
+
+- **An unchanged repository is not cloned again.** `ls-remote` lists every branch and tag; if that list is the
+  same as when the last report was made, and the report is younger than `Tracer:ReuseUnchangedHours`, the
+  visitor is given that report. Public repositories only.
+- **One trace per repository at a time.** A second visitor asking for a repository that is already being
+  traced watches that trace. Only the visitor who started it can cancel it.
+- **One clone per host at a time** (`Tracer:MaxClonesPerHost`). Other traces wait their turn, and say so.
+- **Access checks are debounced.** The answer to "can this be read without a credential?" is reused for 60
+  seconds, and visitors who ask at the same moment share one question.
+- **API calls go one at a time per host, a second apart, and are never retried.** An answer is reused for five
+  minutes; after that the host is asked only whether it changed (`If-None-Match`). GitHub does not count an
+  unchanged answer against the rate limit when the call is authorised, which is one more reason to set
+  `GitHub:ApiToken`.
+- **"Slow down" is obeyed.** A `429`, a `Retry-After`, a spent `x-ratelimit-remaining`, or GitHub's secondary
+  limit, over the API or through git, and the host is left alone until the time it names: at least a minute,
+  doubling each time it has to ask again, an hour at most. Meanwhile visitors are told when to come back, and
+  a report simply goes without the parts the API would have added.
+
+## Configuration
+
+Everything has a default, and nothing needs to be set to try it. Settings live in the `Tracer` and `GitHub`
+sections of `appsettings.json`. For values that belong to one machine, use environment variables
+(`Tracer__MaxConcurrentTraces=4`), `dotnet user-secrets`, or an `appsettings.Local.json` beside
+`appsettings.json`; that file is ignored by git.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Tracer:DataPath` | `App_Data` | Where reports are stored, in `reports/`, laid out as they are addressed, and where the host's record `ark-repo-tracer.db` is kept. |
+| `Tracer:WorkPath` | system temp | Where clones live while a trace runs. |
+| `Tracer:GitPath` | `git` | The git executable. |
+| `Tracer:MaxConcurrentTraces` | `2` | Traces running at once. |
+| `Tracer:MaxQueuedTraces` | `20` | Traces allowed to wait. |
+| `Tracer:MaxClonesPerHost` | `1` | Clones running against one host at once. |
+| `Tracer:ReuseUnchangedHours` | `24` | A public repository whose branches and tags have not moved gets its last report again for this long. `0` always traces again. |
+| `Tracer:MaxRepoSizeMb` | `4096` | A clone that grows past this is stopped. |
+| `Tracer:CloneTimeoutMinutes` | `30` | Time allowed for the clone. |
+| `Tracer:PatchScanMinutes` | `20` | Time allowed for reading every diff. Past it, the report says the scan is partial. |
+| `Tracer:TracesPerHourPerClient` | `12` | Traces one client address may start per hour. |
+| `Tracer:RetainReportsDays` | `30` | Reports older than this are removed, except the newest of each repository, which stays as the evidence for its badge. `0` keeps them all. |
+| `Tracer:ListPublicReports` | `false` | Show recent reports of public repositories on the home page. Off, a report is found only by knowing the repository's name. |
+| `Tracer:AllowPrivateHosts` | `false` | Allow repositories on private addresses, for a forge on your own network. |
+| `Tracer:AllowLocalPaths` | `false` | Allow local paths and `file://`. For development only. |
+| `Tracer:TrustForwardedHeaders` | `false` | Take the client address and scheme from the one reverse proxy in front. Without it, rate limits and the host's record see the proxy's address. |
+| `GitHub:DeviceFlowClientId` | empty | Client id of a GitHub OAuth app with the device flow enabled. Empty hides "Authorise with GitHub". |
+| `GitHub:ApiToken` | empty | Optional token for metadata calls about public repositories, to raise the API rate limit. It is never used to clone. |
+
+### Authorise with GitHub
+
+Lending a token works with no setup. To also offer a one-time approval on github.com, register an OAuth app
+under your GitHub account or organisation, tick **Enable Device Flow**, and set its client id as
+`GitHub:DeviceFlowClientId`. No client secret is needed and none is used.
+
+## Hosting it
+
+- The application has no sign-in of its own: anyone who can reach it can start a trace, within the rate
+  limits above. Put it behind your own sign-in or network boundary if that is not what you want.
+- `App_Data` must be writable and should survive restarts. It holds the reports, the badges and the host's
+  record (`ark-repo-tracer.db`), and nothing else. A host that loses it loses every badge address it has
+  given out, and the key of every private repository.
+- One report per repository is kept for good (the newest), so `App_Data` grows with the number of
+  repositories traced, not with the number of traces. A report is typically 50 to 300 KB.
+- The host's record holds visitors' addresses and browsers. Say so wherever your visitors are owed that, and
+  clear old rows on whatever schedule suits you: `DELETE FROM trace_log WHERE requested_utc < datetime('now','-90 days');`
+- Reports of public repositories are filed under the repository's name, so anyone who can reach the host can
+  open them and can see whether a public repository was traced here.
+- The scratch folder needs room for the largest repository you expect, times `MaxConcurrentTraces`.
+- Behind a reverse proxy, set `Tracer:TrustForwardedHeaders` so that rate limits apply per visitor and the
+  record shows the visitor's address, not the proxy's.
+- The private-address check is made when access is checked, before the clone. If you need a hard guarantee
+  against requests to your internal network, also restrict outbound traffic from the host.
+
+## What it cannot tell you
+
+- **It reads history, it does not run code.** There is no build, no test run and no coverage figure. "Tests
+  travelling with code" means test files change in the same commits as the code, which is not coverage.
+- **Complexity is estimated** from indentation, so it works for any language and is exact for none.
+- **Secret detection is pattern matching.** A finding is a value that looks like a credential, and a clean
+  result is not proof that nothing leaked. Rotate anything real that it finds; deleting it from the code does
+  not remove it from history.
+- **AI contribution is a floor.** It counts what commits declare. Completions accepted in an editor, answers
+  pasted from a chat, and agents whose trailers were switched off or squashed away leave nothing in git. A
+  repository with no declared agent has not been shown to be free of AI-written code.
+- **Recommendations read the tree, not your settings.** Branch protection, secret scanning switched on at the
+  host, and a pipeline defined outside the repository cannot be seen, so a recommendation may ask for
+  something you already have. The prompts tell the agent to check first for that reason.
+- **CI results and repository metadata** come from the GitHub and GitLab APIs. On other hosts those parts of
+  the report are left out.
+- **People are matched** by e-mail address, GitHub no-reply login and full name. Two people who share a name
+  can be merged, and one person with unrelated addresses can be counted twice.
+- **The score is a reading of the history, not a verdict on the people in it.** Every factor is shown so you
+  can disagree with it.
+
+## Layout
+
+```
+src/ArkRepoTracer/
+  Controllers/   home, trace (resolve, start, progress, device flow), report (everything under a repository's
+                 folder: the page, JSON, Markdown, fix plan, badge image and script)
+  Services/      input parser, access probe, git runner, the host gate (pacing, rate limits, debounce), trace
+                 queue and engine, report addresses and store, the host's record of repositories and trace
+                 requests (SQLite), charts, AI contribution (the rule book), recommendations, fix-it prompts,
+                 the badge
+  Analysis/      history reader, diff scanner, HEAD snapshot, secret rules, report builder and scoring
+  Models/        the repository reference and the report
+  Views/         Razor pages; charts are inline SVG drawn on the server
+  wwwroot/       CSS, a little vanilla JavaScript, brand marks
+tests/ArkRepoTracer.Tests/
+```
+
+## Tests
+
+```bash
+dotnet test
+```
+
+The tests cover the input parser, the secret rules and masking, the line and path classifiers, the
+private-address guard, the device flow against a scripted GitHub, the AI rule book (what counts, and the
+people and mentions that must not), the recommendations and their prompts, the badge (its address options, what it refuses to draw, and that a private one gives away nothing but the grade), report
+addresses and the store behind them (the folder layout, the newest report kept as the evidence for the badge, who may delete), the
+host's record (one key per repository and a separate one for its badge, public or private, each request with
+its address and browser, and that text sent by a browser stays text), the
+host gate and the API client against a scripted host (pacing, rate limits, conditional requests, debounce), a
+whole trace from clone to stored report with the clone checked gone, and the whole pipeline over small
+repositories that the tests build themselves (so `git` must be on the PATH). Credential-shaped test values are
+put together at run time; no token-shaped literal is written anywhere in this repository.

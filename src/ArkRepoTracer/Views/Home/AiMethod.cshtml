@@ -1,0 +1,63 @@
+@{
+    ViewData["Title"] = "How AI contribution is decided";
+    ViewData["Description"] = "The rule book ARK Repo Tracer uses to say whether, how much and by which agents a repository was written with AI.";
+    var rules = AiContributionService.Rules;
+    (AiSignal Signal, string Title, string Reads)[] groups =
+    [
+        (AiSignal.Author, "1. The author or committer", "Read as \"Name <e-mail>\". A match means the agent itself made the commit."),
+        (AiSignal.Trailer, "2. A trailer in the message", "The value of a Co-authored-by, Assisted-by, Generated-by or AI-assisted-by line, read as \"Name <e-mail>\". The last rule reads the whole line, to tell a disclosure of AI help from thanks to a person."),
+        (AiSignal.Message, "3. A marker in the message", "Text the agent writes into the commit message itself."),
+        (AiSignal.Tooling, "Set-up files (reported, never counted)", "A file path. These show that the repository is prepared for an agent. They never make a commit count."),
+    ];
+}
+<div class="wrap narrow" style="padding-top:34px">
+    <p class="muted small">Rule book version @AiContributionService.RuleBookVersion · <code>Services/AiContributionService.cs</code></p>
+    <h1>How AI contribution is decided</h1>
+    <p style="margin-top:10px;color:var(--ink-2)">A commit counts as AI-written only when git itself says so: its author is an agent, a trailer names one, or the message carries an agent's marker. Nothing is guessed from style, size, wording or timing. That makes every figure a floor, and it means no commit is ever called AI-written without a rule you can read below.</p>
+
+    <div class="card" style="margin-top:22px">
+        <h2>The method</h2>
+        <ol class="plain-list" style="margin-top:10px">@foreach (var m in AiContributionService.Method) {<li>@m</li>}</ol>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>What it cannot see</h2>
+        <ul class="plain-list" style="margin-top:10px">@foreach (var m in AiContributionService.Limits) {<li>@m</li>}</ul>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>The numbers behind the words</h2>
+        <dl class="dl" style="margin-top:10px">
+            <dt>Light</dt><dd>under @AiContributionService.LightBelowPct% of today's source code</dd>
+            <dt>Moderate</dt><dd>under @AiContributionService.ModerateBelowPct%</dd>
+            <dt>Heavy</dt><dd>under @AiContributionService.HeavyBelowPct%</dd>
+            <dt>Dominant</dt><dd>@AiContributionService.HeavyBelowPct% and over</dd>
+            <dt>Commits needed on each side to compare</dt><dd>@AiContributionService.MinCommitsToCompare</dd>
+            <dt>A giant commit</dt><dd>over @AiContributionService.GiantLines.ToString("N0") changed lines, or @AiContributionService.GiantFiles files</dd>
+        </dl>
+    </div>
+
+    @foreach (var g in groups)
+    {
+        <div class="card" style="margin-top:18px">
+            <div class="card-head"><div><h2>@g.Title</h2><p>@g.Reads Patterns are regular expressions and ignore case.</p></div></div>
+            <div class="table-wrap">
+                <table class="rules">
+                    <thead><tr><th>Rule</th><th>Matches</th><th>Why it counts</th></tr></thead>
+                    <tbody>
+                        @foreach (var x in rules.Where(x => x.Signal == g.Signal))
+                        {
+                            <tr><td><b>@x.Agent</b><small>@x.Vendor</small><code>@x.Id</code></td><td><code>@x.Pattern</code></td><td>@x.Because</td></tr>
+                        }
+                        @if (g.Signal == AiSignal.Trailer)
+                        {
+                            var d = AiContributionService.DisclosedRule;
+                            <tr><td><b>@d.Agent</b><code>@d.Id</code></td><td><code>@d.Pattern</code><small>Read against the whole line, "Key: value".</small></td><td>@d.Because</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    <p class="muted small" style="margin-top:18px">A rule may only match something a person would not have by accident: an agent's address, its bot account, or a distinctive product name. Names that people also carry are matched by address or account only.</p>
+</div>

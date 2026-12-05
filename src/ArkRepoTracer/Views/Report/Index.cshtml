@@ -1,0 +1,61 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    ViewData["Title"] = $"{r.Repo.Name}: grade {r.Score.Grade}";
+    ViewData["NoIndex"] = true;
+    ViewData["Description"] = $"ARK Repo Tracer report for {r.Repo.Name}.";
+    var tone = Fmt.GradeTone(r.Score.Grade);
+}
+
+<div class="report-head">
+    <div class="wrap">
+        <p class="muted small">Traced @Fmt.Date(r.GeneratedAt) · @r.Repo.Provider · <span class="mono">@(r.Repo.HeadSha.Length >= 8 ? r.Repo.HeadSha[..8] : r.Repo.HeadSha)</span> on <span class="mono">@r.Repo.DefaultBranch</span></p>
+        <h1>@r.Repo.Name</h1>
+        @if (!string.IsNullOrWhiteSpace(r.Repo.Description))
+        {
+            <p class="desc">@r.Repo.Description</p>
+        }
+        <div class="meta">
+            <span class="chip @(r.Repo.IsPrivate ? "plum" : "good")">@(r.Repo.IsPrivate ? "Private" : "Public")</span>
+            @if (r.Repo.IsArchived) { <span class="chip warn">Archived</span> }
+            @if (r.Repo.IsFork) { <span class="chip">Fork</span> }
+            @if (r.Repo.License is not null) { <span class="chip">@r.Repo.License</span> }
+            @if (r.Repo.Stars is { } stars) { <span class="chip">★ @Fmt.Compact(stars)</span> }
+            @if (r.Repo.Forks is { } forks) { <span class="chip">@Fmt.Compact(forks) forks</span> }
+            @foreach (var topic in r.Repo.Topics.Take(6)) { <span class="chip">@topic</span> }
+            @if (!string.IsNullOrEmpty(r.Repo.WebUrl) && r.Repo.WebUrl.StartsWith("https://", StringComparison.Ordinal))
+            {
+                <a class="chip no-print" href="@r.Repo.WebUrl" target="_blank" rel="noopener noreferrer">Open on @r.Repo.Provider ↗</a>
+            }
+        </div>
+    </div>
+</div>
+
+<nav class="toc no-print" aria-label="Report sections">
+    <div class="wrap">
+        <a href="#badge">Badge</a><a href="#score">Score</a><a href="#fix">Fix it</a><a href="#story">Story</a><a href="#activity">Activity</a><a href="#people">People</a><a href="#ai">AI</a><a href="#code">Code</a>
+        <a href="#quality">Quality</a><a href="#failures">Failures</a><a href="#security">Security</a><a href="#hygiene">Hygiene</a>
+        <a href="#log">Ship's log</a><a href="#access">Access &amp; export</a>
+    </div>
+</nav>
+
+<div class="wrap">
+    @if (!Model.IsLatest)
+    {
+        <div class="note warn no-print" style="margin-top:18px"><div><p><b>This is an earlier trace, from @Fmt.Date(r.GeneratedAt).</b> The badge and the repository's own address show a newer one. <a href="~/@r.RepoKey">Open the newest report</a></p></div></div>
+    }
+    <partial name="_Badge" model="Model" />
+    <partial name="_Score" model="Model" />
+    <partial name="_Fix" model="Model" />
+    <partial name="_Story" model="Model" />
+    <partial name="_Activity" model="Model" />
+    <partial name="_People" model="Model" />
+    <partial name="_Ai" model="Model" />
+    <partial name="_Code" model="Model" />
+    <partial name="_Quality" model="Model" />
+    <partial name="_Failures" model="Model" />
+    <partial name="_Security" model="Model" />
+    <partial name="_Hygiene" model="Model" />
+    <partial name="_Log" model="Model" />
+    <partial name="_Access" model="Model" />
+</div>

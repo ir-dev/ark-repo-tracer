@@ -1,0 +1,141 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var q = r.Quality;
+    (string Key, string Name, string Css)[] kinds =
+    [
+        ("feat", "Features", "c1"), ("fix", "Fixes", "c2"), ("refactor", "Refactoring", "c3"), ("docs", "Docs", "c4"),
+        ("test", "Tests", "c5"), ("tooling", "Build and dependencies", "c6"), ("merge", "Merges", "c7"), ("other", "Other", "other"),
+    ];
+    var quarters = q.TaxonomyQuarterly.Select(t => t.Quarter).ToList();
+    var series = kinds.Select(k => new Series(k.Name, k.Css, q.TaxonomyQuarterly.Select(t => (double)t.Counts.GetValueOrDefault(k.Key)).ToList())).ToList();
+    string TypeName(string t) => t switch
+    {
+        "feat" => "Features", "fix" => "Fixes", "docs" => "Documentation", "test" => "Tests", "refactor" => "Refactoring", "perf" => "Performance",
+        "build" => "Build and CI", "deps" => "Dependencies", "style" => "Formatting", "chore" => "Chores", "revert" => "Reverts", "merge" => "Merges", _ => "Unclassified",
+    };
+    var m = q.Messages;
+    var msgTone = m.AverageScore >= 75 ? "good" : m.AverageScore >= 60 ? "warn" : "bad";
+    var testTone = q.Tests.TestFiles == 0 ? "bad" : q.Tests.TestLinePct >= 15 ? "good" : "warn";
+}
+<section class="section" id="quality">
+    <header><h2>Quality of the work</h2><p>What kind of work gets done, how carefully it is packaged, and whether debt is growing or shrinking.</p></header>
+
+    <div class="card">
+        <div class="card-head"><div><h3>What the commits are for</h3><p>Read from Conventional Commit prefixes (@Fmt.Pct(q.ConventionalPct) of commits use them), then from the wording, then from the files touched.</p></div></div>
+        <div class="grid g3">
+            <div class="span2">
+                @Charts.Stacked(quarters, series, "commits", "Commits per quarter by kind of work")
+                <div class="legend">@foreach (var k in kinds) {<span><i class="bg-@k.Css"></i>@k.Name</span>}</div>
+            </div>
+            <div><partial name="_Bars" model="@(new BarList(q.Taxonomy.Take(10).Select(t => new BarRow(TypeName(t.Type), t.Commits, Fmt.Pct(t.Pct), t.Commits.ToString("N0"))).ToList()))" /></div>
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card tone @msgTone">
+            <div class="card-head"><div><h3>Commit messages: @m.AverageScore/100</h3><p>Scored on length, clarity, a body where the change is large, and a link to an issue or pull request. Bots and merges are left out.</p></div></div>
+            <div class="kpis">
+                <div class="kpi"><b>@m.MedianSubjectLength</b><span>characters, the median subject</span></div>
+                <div class="kpi"><b>@Fmt.Pct(m.WithBodyPct)</b><span>explain themselves in a body</span></div>
+                <div class="kpi"><b>@Fmt.Pct(m.IssueRefPct)</b><span>link an issue or pull request</span></div>
+                <div class="kpi @(m.VaguePct > 15 ? "bad" : m.VaguePct > 5 ? "warn" : "")"><b>@Fmt.Pct(m.VaguePct)</b><span>say almost nothing</span></div>
+            </div>
+            @if (m.VagueExamples.Count > 0)
+            {
+                <p class="muted small" style="margin-top:12px">Most repeated vague subjects: @string.Join(" · ", m.VagueExamples)</p>
+            }
+            @if (m.ScoreQuarterly.Count > 1)
+            {
+                <h3 style="margin-top:18px">Message score over time</h3>
+                @Charts.Trend(m.ScoreQuarterly.Select(v => (v.Quarter, v.Value)).ToList(), "", "Average commit message score per quarter")
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Commit size</h3><p>Lines changed per commit, generated files and lockfiles left out. Median @q.Sizes.MedianLines.ToString("N0"), 90th percentile @q.Sizes.P90Lines.ToString("N0"), median @q.Sizes.MedianFiles.ToString("0.#") files.</p></div></div>
+            <partial name="_Bars" model="@(new BarList(q.Sizes.Buckets.Select(b => new BarRow(b.Label, b.Count, b.Count.ToString("N0"))).ToList()))" />
+            @if (q.Sizes.Giants.Count > 0)
+            {
+                <h3 style="margin-top:18px">Giants <span class="muted small" style="font-weight:400">@Fmt.Pct(q.Sizes.GiantPct) of commits change over 2,000 lines or 100 files</span></h3>
+                <div class="table-wrap">
+                    <table>
+                        <tbody>
+                            @foreach (var g in q.Sizes.Giants.Take(5))
+                            {
+                                <tr><td><code>@g.Sha</code></td><td>@g.Subject<small>@g.Author · @Fmt.Date(g.Date)</small></td><td class="n">@g.Lines.ToString("N0") lines<small>@Fmt.Count(g.Files, "file")</small></td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card tone @testTone">
+            <div class="card-head"><div><h3>Tests travelling with code</h3><p>Not coverage: this is whether tests exist and whether they change when the code does.</p></div></div>
+            <div class="kpis">
+                <div class="kpi"><b>@q.Tests.TestFiles.ToString("N0")</b><span>test files (@Fmt.Pct(q.Tests.TestFilePct) of source files)</span></div>
+                <div class="kpi"><b>@Fmt.Pct(q.Tests.TestLinePct)</b><span>of code lines are tests</span></div>
+                <div class="kpi"><b>@Fmt.Pct(q.Tests.CodeCommitsWithTestsPct)</b><span>of code commits also change a test</span></div>
+                <div class="kpi @(q.Tests.SkippedAtHead > 10 ? "warn" : "")"><b>@q.Tests.SkippedAtHead.ToString("N0")</b><span>tests skipped or disabled today</span></div>
+            </div>
+            @if (q.Tests.Quarterly.Count > 1)
+            {
+                <h3 style="margin-top:18px">Code commits that also change a test</h3>
+                @Charts.Trend(q.Tests.Quarterly.Select(v => (v.Quarter, v.Value)).ToList(), "%", "Share of code commits that also change tests, per quarter", 100, 150, "c3")
+            }
+            @if (q.Tests.SkippedFiles.Count > 0)
+            {
+                <p class="muted small" style="margin-top:10px">Most skipped: @string.Join(" · ", q.Tests.SkippedFiles.Take(3).Select(f => $"{f.Path} ({f.Count})"))</p>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Rework: @Fmt.Pct(q.ReworkPct)</h3><p>Lines deleted from a file within three weeks of lines being added to it, as a share of all lines added. An estimate of how much work is redone soon after it is written.</p></div></div>
+            @if (q.ReworkQuarterly.Count > 1)
+            {
+                @Charts.Trend(q.ReworkQuarterly.Select(v => (v.Quarter, v.Value)).ToList(), "%", "Rework per quarter", null, 150, "c8")
+            }
+            <h3 style="margin-top:18px">How changes land</h3>
+            <dl class="dl" style="margin-top:8px">
+                <dt>Landed through a pull or merge request</dt><dd>@Fmt.Pct(q.PullRequestPct)</dd>
+                <dt>Merge commits</dt><dd>@Fmt.Pct(q.MergeCommitPct)</dd>
+                <dt>Conventional Commits</dt><dd>@Fmt.Pct(q.ConventionalPct)</dd>
+            </dl>
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Debt markers: @q.Debt.Total.ToString("N0") at HEAD</h3><p>@q.Debt.Todo.ToString("N0") TODO · @q.Debt.Fixme.ToString("N0") FIXME · @q.Debt.Hack.ToString("N0") HACK/XXX, or @q.Debt.PerKloc.ToString("0.#") per 1,000 lines of code. History added @q.Debt.AddedInHistory.ToString("N0") and removed @q.Debt.RemovedInHistory.ToString("N0").</p></div></div>
+            @if (q.Debt.Trend.Any(t => t.NetLines > 0))
+            {
+                @Charts.Area(q.Debt.Trend.Select(t => (Fmt.MonthLabel(t.Month), (double)t.NetLines)).ToList(), "markers outstanding", "Outstanding debt markers on the default branch over time", 170, "c2")
+            }
+            @if (q.Debt.TopFiles.Count > 0)
+            {
+                <h3 style="margin-top:14px">Where they are</h3>
+                <div style="margin-top:10px"><partial name="_Bars" model="@(new BarList(q.Debt.TopFiles.Take(6).Select(f => new BarRow(f.Path, f.Count, f.Count.ToString("N0"), null, true)).ToList(), "c2"))" /></div>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Silenced warnings: @q.Suppressions.AtHead.ToString("N0") at HEAD</h3><p>Linter, compiler and type-checker warnings switched off in the code itself. @q.Suppressions.AddedInHistory.ToString("N0") were added over the whole history.</p></div></div>
+            @if (q.Suppressions.ByKind.Count == 0)
+            {
+                <div class="note good"><div><p>No suppression comments or attributes were found at HEAD.</p></div></div>
+            }
+            else
+            {
+                <partial name="_Bars" model="@(new BarList(q.Suppressions.ByKind.Take(7).Select(b => new BarRow(b.Label, b.Count, b.Count.ToString("N0"))).ToList(), "c7"))" />
+                <p class="muted small" style="margin-top:10px">Most silenced: @string.Join(" · ", q.Suppressions.TopFiles.Take(3).Select(f => $"{f.Path} ({f.Count})"))</p>
+            }
+            <h3 style="margin-top:18px">Dependencies</h3>
+            <dl class="dl" style="margin-top:8px">
+                <dt>Manifests / lockfiles</dt><dd>@q.Dependencies.Manifests / @q.Dependencies.Lockfiles @(q.Dependencies.Ecosystems.Count > 0 ? "· " + string.Join(", ", q.Dependencies.Ecosystems) : "")</dd>
+                <dt>Update commits</dt><dd>@q.Dependencies.UpdateCommits.ToString("N0") (@Fmt.Pct(q.Dependencies.BotPct) by a bot)</dd>
+                <dt>Updates per month, last year</dt><dd>@q.Dependencies.UpdatesPerMonth.ToString("0.#")</dd>
+                <dt>Dependencies last touched</dt><dd>@(q.Dependencies.DaysSinceLastUpdate is { } d ? $"{d:N0} days ago" : "never")</dd>
+            </dl>
+        </div>
+    </div>
+</section>

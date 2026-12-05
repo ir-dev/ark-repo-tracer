@@ -1,0 +1,99 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var s = r.Score;
+    var o = r.Overview;
+    var tone = Fmt.GradeTone(s.Grade);
+}
+<section class="section" id="score">
+    <div class="card tone @tone">
+        <div class="score-hero">
+            <div class="score-num">
+                <b class="t-@tone">@s.Overall</b>
+                <span>ARK score, out of 100</span>
+                <span class="grade @tone" aria-label="Grade @s.Grade">@s.Grade</span>
+            </div>
+            <div class="stack tight">
+                <p class="verdict">@s.Verdict</p>
+                <div class="meter @tone" role="img" aria-label="@s.Overall out of 100"><i style="width:@(s.Overall)%"></i></div>
+                <p class="muted small"><span class="chip @(s.Confidence == "high" ? "good" : s.Confidence == "medium" ? "warn" : "bad")">@s.Confidence confidence</span> @s.ConfidenceNote</p>
+                <p>@r.Story.Headline</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="kpis four" style="margin-top:18px">
+        <div class="kpi"><b>@Fmt.Compact(o.Commits)</b><span>commits</span><em>@Fmt.Compact(o.MergeCommits) merges</em></div>
+        <div class="kpi"><b>@Fmt.Compact(o.Contributors)</b><span>people</span><em>@o.ActivePeople90 active in 90 days@(o.Bots > 0 ? $" · {o.Bots} bots" : "")</em></div>
+        <div class="kpi"><b>@ArkRepoTracer.Analysis.ReportBuilder.Humanize(TimeSpan.FromDays(o.AgeDays))</b><span>of history</span><em>@Fmt.Date(o.FirstCommit) to @Fmt.Date(o.LastCommit)</em></div>
+        <div class="kpi"><b>@Fmt.Compact(o.Files)</b><span>files at HEAD</span><em>@Fmt.Compact(o.Lines) lines · @Fmt.Bytes(o.Bytes)</em></div>
+        <div class="kpi"><b>@o.Branches</b><span>branches</span><em>@o.Tags tags</em></div>
+        <div class="kpi"><b>@Fmt.Compact(o.Commits90)</b><span>commits in 90 days</span><em>@Fmt.Compact(o.Commits365) in a year</em></div>
+        <div class="kpi"><b class="plus">+@Fmt.Compact(o.LinesAdded)</b><span>lines added, ever</span><em class="minus">−@Fmt.Compact(o.LinesDeleted) deleted</em></div>
+        <div class="kpi"><b>@Fmt.Bytes(o.PackSizeKb * 1024)</b><span>packed history</span><em>@o.ActiveDays.ToString("N0") days with a commit</em></div>
+    </div>
+    @if (r.Ai.RuleBookVersion > 0)
+    {
+        <p class="muted small" style="margin-top:10px"><span class="chip plum">AI: @r.Ai.Level</span> @(r.Ai.Commits > 0 ? $"At least {Fmt.Pct(r.Ai.CommitPct)} of commits and {Fmt.Pct(r.Ai.LinePct)} of added lines declare an AI agent ({string.Join(", ", r.Ai.Agents.Take(3).Select(x => x.Agent))})." : r.Ai.Level == "configured" ? "Agent files are in the repository, but no commit declares an agent." : "No commit declares an AI agent.") <a href="#ai">How that is known ↓</a></p>
+    }
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h2>Scorecard</h2><p>Each dimension starts at 100 and loses points for what was found. Open one to see every factor.</p></div></div>
+            @foreach (var d in s.Dimensions)
+            {
+                var dt = d.Weight == 0 ? "neutral" : Fmt.GradeTone(d.Grade);
+                <details class="dimension">
+                    <summary class="dim">
+                        <span class="name">@d.Name<small>@d.Summary</small></span>
+                        <span class="meter @dt" aria-hidden="true"><i style="width:@(d.Weight == 0 ? 0 : d.Score)%"></i></span>
+                        <span class="val">@(d.Weight == 0 ? "n/a" : d.Score.ToString())</span>
+                        @if (d.Weight > 0) { <span class="grade sm @dt">@d.Grade</span> } else { <span></span> }
+                    </summary>
+                    <ul class="factors">
+                        @foreach (var f in d.Factors)
+                        {
+                            <li>
+                                <span class="ic t-@f.Tone" aria-hidden="true">@(f.Tone == "good" ? "✓" : f.Tone == "neutral" ? "·" : "!")</span>
+                                <span>@f.Label</span>
+                                <span class="num">@f.Value</span>
+                                <span class="pts t-@f.Tone">@(f.Points == 0 ? "" : f.Points.ToString())</span>
+                            </li>
+                        }
+                        <li class="muted"><span></span><span>Weight in the overall score</span><span class="num">@d.Weight%</span><span></span></li>
+                    </ul>
+                </details>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h2>What to do next</h2><p>Ranked by how many points each one costs.</p></div></div>
+            @if (s.Actions.Count == 0)
+            {
+                <div class="note good"><div><p><b>Nothing urgent.</b></p><p>The trace found no deduction large enough to turn into an action.</p></div></div>
+            }
+            else
+            {
+                <ol class="actions-list">
+                    @foreach (var a in s.Actions)
+                    {
+                        <li class="p@(a.Priority)"><div><b>@a.Title</b><span>@a.Why <span class="chip">@a.Dimension</span></span></div></li>
+                    }
+                </ol>
+            }
+            @if (r.Recommendations.Items.Count > 0)
+            {
+                <p class="small no-print" style="margin-top:14px"><a href="#fix">All @r.Recommendations.Items.Count recommendations, each with a prompt to fix it ↓</a></p>
+            }
+        </div>
+    </div>
+
+    @if (r.Caveats.Count > 0)
+    {
+        <div class="note plain" style="margin-top:18px">
+            <div>
+                <p><b>Read with these in mind</b></p>
+                @foreach (var c in r.Caveats) { <p class="small">@c</p> }
+            </div>
+        </div>
+    }
+</section>

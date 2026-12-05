@@ -1,0 +1,191 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var a = r.Ai;
+    var traced = a.RuleBookVersion > 0;
+    string V(double v, string unit) => unit switch
+    {
+        "%" => Fmt.Pct(v), "lines" => v.ToString("N0"), "per1000" => v.ToString("0.#"), "score" => v.ToString("0") + "/100", _ => v.ToString("N0"),
+    };
+    string Known(AiAgentPoint x) => string.Join(" · ", new[]
+    {
+        x.Authored > 0 ? $"{x.Authored:N0} as author" : null, x.CoAuthored > 0 ? $"{x.CoAuthored:N0} by trailer" : null, x.Marked > 0 ? $"{x.Marked:N0} by marker" : null,
+    }.Where(s => s is not null));
+    string KindName(string kind) => kind switch { "instructions" => "instructions", "settings" => "settings", "workflow" => "CI workflow", "local" => "one person's files", _ => kind };
+}
+<section class="section" id="ai">
+    <header><h2>AI contribution</h2><p>Whether AI agents wrote part of this, how much of it, and which ones. Counted only from what the commits themselves declare, so every figure is a floor.</p></header>
+
+    @if (!traced)
+    {
+        <div class="note plain"><div><p><b>This report was made before AI contribution was traced.</b></p><p>Trace the repository again to see it.</p></div></div>
+    }
+    else
+    {
+        <div class="note @(a.Commits > 0 ? "" : "plain")">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9 13v2M15 13v2M2.5 13.5h2.5M19 13.5h2.5"/></svg>
+            <div>
+                <p><b>@a.Headline</b></p>
+                <p class="small">@a.Basis <a href="~/method/ai">Read the whole rule book</a>.</p>
+            </div>
+        </div>
+
+        @if (a.Commits > 0)
+        {
+            <div class="kpis" style="margin-top:18px">
+                <div class="kpi"><b>@Fmt.Pct(a.CommitPct)</b><span>of commits declare an AI agent</span><em>@a.Commits.ToString("N0") of @a.CommitsConsidered.ToString("N0"), merges and other bots left out</em></div>
+                <div class="kpi"><b>@Fmt.Pct(a.LinePct)</b><span>of the lines ever added</span><em>@Fmt.Compact(a.LinesAdded) of @Fmt.Compact(a.LinesConsidered) lines</em></div>
+                <div class="kpi"><b>@(a.HeadLinesConsidered > 0 ? "≈ " + Fmt.Pct(a.HeadPct) : "n/a")</b><span>of the source code at HEAD, estimated</span><em>@(a.HeadLinesConsidered > 0 ? $"about {Fmt.Compact(a.HeadLines)} of {Fmt.Compact(a.HeadLinesConsidered)} lines" : "no source files to measure")</em></div>
+                <div class="kpi"><b>@a.Agents.Count</b><span>@(a.Agents.Count == 1 ? "agent" : "agents") declared</span><em>level: @a.Level</em></div>
+                <div class="kpi"><b>@Fmt.Pct(a.Last90CommitPct)</b><span>of commits in the last 90 days</span><em>@Fmt.Pct(a.Last365CommitPct) over the last year</em></div>
+                <div class="kpi"><b>@a.PeopleUsing.ToString("N0")</b><span>@(a.PeopleUsing == 1 ? "person has" : "people have") committed with an agent</span><em>of @a.PeopleConsidered.ToString("N0")</em></div>
+            </div>
+
+            <div class="stack" style="margin-top:18px">
+                <div class="card">
+                    <div class="card-head"><div><h3>Agents</h3><p>Each commit is counted once, for the agent its strongest evidence names. First seen @Fmt.Date(a.FirstSeen), last seen @Fmt.Date(a.LastSeen).</p></div></div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th data-sort="s">Agent</th><th class="n" data-sort="n">Commits</th><th class="n" data-sort="n">Share</th><th class="n" data-sort="n">Lines added</th><th>How it is known</th><th class="n" data-sort="n">People</th><th data-sort="n">Seen</th></tr></thead>
+                            <tbody>
+                                @foreach (var x in a.Agents)
+                                {
+                                    <tr>
+                                        <td data-v="@x.Agent"><b>@x.Agent</b><small>@x.Vendor@(x.Variants.Count > 0 ? (x.Vendor.Length > 0 ? " · " : "") + string.Join(", ", x.Variants) : "")</small></td>
+                                        <td class="n" data-v="@x.Commits">@x.Commits.ToString("N0")</td>
+                                        <td class="n" data-v="@x.Pct.ToString(System.Globalization.CultureInfo.InvariantCulture)">@Fmt.Pct(x.Pct)</td>
+                                        <td class="n plus" data-v="@x.LinesAdded">+@Fmt.Compact(x.LinesAdded)</td>
+                                        <td>@Known(x)</td>
+                                        <td class="n" data-v="@x.People">@x.People</td>
+                                        <td data-v="@x.First.ToUnixTimeSeconds()">@Fmt.Date(x.First)<small>to @Fmt.Date(x.Last)</small></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                @if (a.CommitsQuarterly.Count > 1)
+                {
+                    <div class="grid g2">
+                        <div class="card">
+                            <div class="card-head"><div><h3>Share of commits, over time</h3><p>Of each quarter's commits, how many declare an agent. Quarters with fewer than five commits are left out.</p></div></div>
+                            @Charts.Trend(a.CommitsQuarterly.Select(v => (v.Quarter, v.Value)).ToList(), "%", "Share of commits that declare an AI agent, per quarter", 100, 220, "c7")
+                        </div>
+                        <div class="card">
+                            <div class="card-head"><div><h3>Share of lines added, over time</h3><p>Of the lines each quarter added, how many came from those commits.</p></div></div>
+                            @if (a.LinesQuarterly.Count > 1)
+                            {
+                                @Charts.Trend(a.LinesQuarterly.Select(v => (v.Quarter, v.Value)).ToList(), "%", "Share of added lines that came from commits declaring an AI agent, per quarter", 100, 220, "c3")
+                            }
+                            else
+                            {
+                                <p class="empty">Too few quarters to draw a trend.</p>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="card" style="margin-top:18px">
+                <div class="card-head"><div><h3>The same checks, on AI-declared commits and on the rest</h3><p>@a.ComparisonNote A difference is marked only when both groups are large enough and the gap is not noise. None of this moves the score.</p></div></div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Check</th><th class="n">AI-declared</th><th class="n">Other commits</th><th>Reading</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in a.Comparison)
+                            {
+                                <tr>
+                                    <td>@c.Check<small>@c.Meaning</small></td>
+                                    <td class="n"><b>@V(c.Ai, c.Unit)</b></td>
+                                    <td class="n">@V(c.Others, c.Unit)</td>
+                                    <td>@if (c.Tone == "good") {<span class="chip good">better</span>} else if (c.Tone == "warn") {<span class="chip warn">@(c.Key == "secrets" ? "look at these" : "worse")</span>} else {<span class="chip">@(a.ComparisonReliable ? "about the same" : "no call")</span>}</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+
+        <div class="grid g2" style="margin-top:18px">
+            @if (a.Commits > 0)
+            {
+                <div class="card">
+                    <div class="card-head"><div><h3>Where it went</h3><p>Source files at HEAD, by how much of each one's history came from AI-declared commits. An estimate from history, not a line-by-line blame.</p></div></div>
+                    @if (a.Files.Count == 0)
+                    {
+                        <p class="empty">No source file at HEAD has lines from an AI-declared commit.</p>
+                    }
+                    else
+                    {
+                        <partial name="_Bars" model="@(new BarList(a.Files.Take(10).Select(x => new BarRow(x.Path, x.AiPct, Fmt.Pct(x.AiPct), $"{x.Lines:N0} lines · {Fmt.Count(x.AiCommits, "AI commit")}", true)).ToList(), "c7", 100))" />
+                    }
+                </div>
+            }
+            <div class="card">
+                <div class="card-head"><div><h3>Set up for agents</h3><p>Files that agents read. They show the repository is prepared for one. They never make a commit count.</p></div></div>
+                @if (a.Tooling.Count == 0)
+                {
+                    <p class="empty">No agent instructions or settings were ever committed.</p>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>File</th><th>For</th><th>Since</th><th>Now</th></tr></thead>
+                            <tbody>
+                                @foreach (var t in a.Tooling.Take(12))
+                                {
+                                    <tr><td class="path">@t.Path<small>@KindName(t.Kind) · rule @t.Rule</small></td><td>@t.Agent</td><td>@Fmt.Date(t.Since)</td><td>@if (!t.AtHead) {<span class="chip">gone</span>} else if (t.Kind == "local") {<span class="chip warn">should not be tracked</span>} else {<span class="chip good">at HEAD</span>}</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="card" style="margin-top:18px">
+            <div class="card-head"><div><h3>How this was decided</h3><p>Rule book version @a.RuleBookVersion. Every rule and threshold is in one file, <code>Services/AiContributionService.cs</code>, and listed on <a href="~/method/ai">the rule book page</a>.</p></div></div>
+            <div class="grid g2">
+                <div>
+                    <h3>The method</h3>
+                    <ol class="plain-list">@foreach (var m in a.Method) {<li>@m</li>}</ol>
+                </div>
+                <div>
+                    <h3>What it cannot see</h3>
+                    <ul class="plain-list">@foreach (var m in a.Limits) {<li>@m</li>}</ul>
+                </div>
+            </div>
+            @if (a.RulesFired.Count > 0)
+            {
+                <details class="more" open>
+                    <summary>The rules that matched, and the commits behind them</summary>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>Rule</th><th>Agent</th><th>Evidence</th><th>Why it counts</th><th class="n">Commits</th></tr></thead>
+                            <tbody>
+                                @foreach (var x in a.RulesFired)
+                                {
+                                    <tr><td><code>@x.Rule</code></td><td>@x.Agent</td><td>@x.Signal</td><td>@x.Because</td><td class="n">@x.Commits.ToString("N0")</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <h3 style="margin-top:16px">Most recent AI-declared commits</h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>Commit</th><th>Subject</th><th>Agent</th><th>Because</th><th class="n">Lines</th></tr></thead>
+                            <tbody>
+                                @foreach (var x in a.Examples)
+                                {
+                                    <tr><td><code>@x.Sha</code></td><td>@x.Subject<small>@x.Author · @Fmt.Date(x.Date)</small></td><td>@x.Agent</td><td>@x.Evidence<small>rule <code>@x.Rule</code></small></td><td class="n">@x.Lines.ToString("N0")</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            }
+        </div>
+    }
+</section>

@@ -1,0 +1,158 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var c = r.Code;
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    string[] slots = ["bg-c1", "bg-c2", "bg-c3", "bg-c4", "bg-c5", "bg-c6", "bg-c7", "bg-c8"];
+    var top = c.Languages.Where(l => l.Name != "Other").Take(7).ToList();
+    var rest = c.Languages.Except(top).ToList();
+    var restPct = rest.Sum(l => l.Pct);
+    var hot = c.Hotspots.Select(h => (PathName(h.Path), (double)h.Commits, (double)Math.Max(1, h.Lines), $"{h.Path} · {h.Commits} commits · {h.Lines:N0} lines · {h.Authors} authors · {h.FixCommits} fixes")).ToList();
+    string PathName(string path) => path[(path.LastIndexOf('/') + 1)..];
+    var ageMax = Math.Max(1, c.Age.Count == 0 ? 1 : c.Age.Max(a => a.Lines));
+}
+<section class="section" id="code">
+    <header><h2>Code</h2><p>What is there today, how it got that big, and where change keeps landing.</p></header>
+
+    <div class="grid g2">
+        <div class="card">
+            <div class="card-head"><div><h3>Languages</h3><p>By lines at HEAD, generated and vendored files left out.@(c.LinesEstimated ? " Part of the tree is estimated from file sizes." : "")</p></div></div>
+            @if (c.Languages.Count == 0)
+            {
+                <p class="empty">No recognised source files.</p>
+            }
+            else
+            {
+                <div class="segbar" role="img" aria-label="Share of lines per language">
+                    @for (var i = 0; i < top.Count; i++)
+                    {
+                        <i class="@slots[i]" style="flex:@(Math.Max(0.4, top[i].Pct).ToString("0.#", inv)) 1 0" data-tip="@top[i].Name: @Fmt.Pct(top[i].Pct) · @top[i].Lines.ToString("N0") lines"></i>
+                    }
+                    @if (restPct > 0) { <i class="bg-other" style="flex:@(Math.Max(0.4, restPct).ToString("0.#", inv)) 1 0" data-tip="Other: @Fmt.Pct(restPct)"></i> }
+                </div>
+                <div class="table-wrap" style="margin-top:12px">
+                    <table>
+                        <thead><tr><th>Language</th><th class="n">Share</th><th class="n">Lines</th><th class="n">Files</th></tr></thead>
+                        <tbody>
+                            @for (var i = 0; i < c.Languages.Count; i++)
+                            {
+                                var l = c.Languages[i];
+                                var slot = top.IndexOf(l);
+                                <tr><td><span class="legend" style="margin:0"><span><i class="@(slot >= 0 ? slots[slot] : "bg-other")"></i>@l.Name</span></span></td><td class="n">@Fmt.Pct(l.Pct)</td><td class="n">@l.Lines.ToString("N0")</td><td class="n">@l.Files.ToString("N0")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Growth</h3><p>Net lines landed on the default branch, month by month.</p></div></div>
+            @Charts.Area(c.Growth.Select(g => (Fmt.MonthLabel(g.Month), (double)Math.Max(0, g.NetLines))).ToList(), "net lines", "Cumulative net lines on the default branch", 220, "c3")
+            <dl class="dl" style="margin-top:12px">
+                <dt>Source</dt><dd>@Fmt.Count(c.FilesByKind.GetValueOrDefault("Code"), "file") · @c.LinesByKind.GetValueOrDefault("Code").ToString("N0") lines</dd>
+                <dt>Tests</dt><dd>@Fmt.Count(c.FilesByKind.GetValueOrDefault("Test"), "file") · @c.LinesByKind.GetValueOrDefault("Test").ToString("N0") lines</dd>
+                <dt>Docs</dt><dd>@Fmt.Count(c.FilesByKind.GetValueOrDefault("Docs"), "file")</dd>
+                <dt>Build and config</dt><dd>@Fmt.Count(c.FilesByKind.GetValueOrDefault("Build") + c.FilesByKind.GetValueOrDefault("Config"), "file")</dd>
+                <dt>Generated or vendored</dt><dd>@Fmt.Count(c.FilesByKind.GetValueOrDefault("Generated"), "file")</dd>
+                <dt>Binary assets</dt><dd>@Fmt.Count(c.FilesByKind.GetValueOrDefault("Asset"), "file")</dd>
+            </dl>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h3>Hotspots</h3><p>Files that are both large and changed often are where defects and cost concentrate. The top tenth of files takes @Fmt.Pct(c.ChurnTop10PctShare) of all changes.</p></div></div>
+        @if (c.Hotspots.Count == 0)
+        {
+            <p class="empty">Too little history to find hotspots.</p>
+        }
+        else
+        {
+            <div class="grid hotspots">
+                <div class="stick">@Charts.Scatter(hot, "Commits that changed the file (log scale)", "Lines today (log scale)", "Hotspots: change frequency against size")</div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th data-sort="s">File</th><th class="n" data-sort="n">Heat</th><th class="n" data-sort="n">Commits</th><th class="n" data-sort="n">Lines</th><th class="n" data-sort="n">Authors</th><th class="n" data-sort="n">Fixes</th></tr></thead>
+                        <tbody>
+                            @foreach (var h in c.Hotspots.Take(10))
+                            {
+                                <tr><td class="path" data-v="@h.Path">@h.Path<small>mostly @h.Owner · last changed @Fmt.Date(h.LastChanged)</small></td><td class="n">@h.Score</td><td class="n">@h.Commits.ToString("N0")</td><td class="n">@h.Lines.ToString("N0")</td><td class="n">@h.Authors</td><td class="n">@h.FixCommits</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Hidden coupling</h3><p>Files that keep changing in the same commit. Pairs in different modules share something the design does not name.</p></div></div>
+            @if (c.Coupling.Count == 0)
+            {
+                <p class="empty">No pair of files changes together often enough to report.</p>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Pair</th><th class="n">Together</th><th class="n">Strength</th></tr></thead>
+                        <tbody>
+                            @foreach (var pair in c.Coupling.Take(10))
+                            {
+                                <tr><td class="path">@pair.A<br />@pair.B @if (pair.CrossModule) {<span class="chip warn">across modules</span>}</td><td class="n">@pair.Shared×</td><td class="n">@pair.Degree.ToString("0")%</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Age of the code</h3><p>Lines at HEAD by when their file was last changed.</p></div></div>
+            <partial name="_Bars" model="@(new BarList(c.Age.Select(a => new BarRow(a.Label, a.Lines, Fmt.Compact(a.Lines), Fmt.Count(a.Files, "file"))).ToList(), "c1", ageMax))" />
+            <h3 style="margin-top:22px">Largest source files</h3>
+            <div style="margin-top:10px"><partial name="_Bars" model="@(new BarList(c.LargestFiles.Take(6).Select(f => new BarRow(f.Path, f.Lines, f.Lines.ToString("N0"), null, true)).ToList(), "c7"))" /></div>
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Territories</h3><p>Top-level folders: size, how often they change, and who changes them most.</p></div></div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th data-sort="s">Folder</th><th class="n" data-sort="n">Files</th><th class="n" data-sort="n">Lines</th><th class="n" data-sort="n">Changes</th><th class="n" data-sort="n">People</th><th data-sort="s">Mostly</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in c.Directories)
+                        {
+                            <tr><td class="path">@d.Path</td><td class="n">@d.Files.ToString("N0")</td><td class="n" data-v="@d.Lines">@Fmt.Compact(d.Lines)</td><td class="n" data-v="@d.Commits">@Fmt.Compact(d.Commits)</td><td class="n">@d.Authors</td><td>@d.Owner<small>@(d.Owner.Length > 0 ? Fmt.Pct(d.OwnerPct) + " of changes" : "")</small></td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Weight of the history</h3><p>Every version of every file ever committed adds up to @Fmt.Bytes(c.HistoryBlobBytes) before compression. These are the heaviest files in it.</p></div></div>
+            @if (c.BiggestBlobs.Count == 0)
+            {
+                <div class="note good"><div><p>No object over 100 KB anywhere in the history.</p></div></div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>File</th><th class="n">Size</th><th>Still at HEAD</th></tr></thead>
+                        <tbody>
+                            @foreach (var b in c.BiggestBlobs.Take(8))
+                            {
+                                <tr><td class="path">@b.Path@if (b.Versions > 1) {<small>@b.Versions large versions; the biggest is shown</small>}</td><td class="n">@Fmt.Bytes(b.Bytes)</td><td>@if (b.AtHead) {<span class="chip">yes</span>} else {<span class="chip warn">history only</span>}</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (c.DeadWeightBytes > 0)
+                {
+                    <p class="muted small" style="margin-top:10px">@Fmt.Bytes(c.DeadWeightBytes) of these no longer exist at HEAD, but every clone still downloads them.</p>
+                }
+            }
+        </div>
+    </div>
+</section>

@@ -1,0 +1,97 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var s = r.Security;
+    var live = s.Secrets.Count(x => x.LiveAtHead && !x.InTestPath);
+    var tone = live > 0 ? "bad" : s.Secrets.Any(x => !x.InTestPath) ? "warn" : "good";
+    string SevTone(string sev) => sev switch { "critical" or "high" => "bad", "medium" => "warn", _ => "" };
+}
+<section class="section" id="security">
+    <header><h2>Secrets and security</h2><p>Every line any commit ever added was checked for credentials: @s.CommitsScanned.ToString("N0") commits, @s.LinesScanned.ToString("N0") lines@(s.ScanPartial ? " (the scan stopped at its time budget, so this is partial)" : "").</p></header>
+
+    <div class="note @tone">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.4-2.9 8.1-7 9.5-4.1-1.4-7-5.1-7-9.5V6l7-3z"/></svg>
+        <div>
+            @if (s.Secrets.Count == 0)
+            {
+                <p><b>No credentials were found in any commit.</b></p>
+                <p>That covers known token formats, private keys, connection strings and password-shaped assignments. It cannot prove there are none.</p>
+            }
+            else if (live > 0)
+            {
+                <p><b>@live credential@(live == 1 ? " is" : "s are") in the code right now.</b></p>
+                <p>Revoke and rotate first, then remove. @s.SecretsHistorical more @(s.SecretsHistorical == 1 ? "sits" : "sit") in older commits, where every clone still has @(s.SecretsHistorical == 1 ? "it" : "them").</p>
+            }
+            else
+            {
+                <p><b>@s.Secrets.Count credential-shaped value@(s.Secrets.Count == 1 ? "" : "s") in the history, none in non-test code at HEAD.</b></p>
+                <p>Deleting a secret in a later commit does not unpublish it. Treat anything real below as leaked and rotate it.</p>
+            }
+        </div>
+    </div>
+
+    @if (s.Secrets.Count > 0)
+    {
+        <div class="card" style="margin-top:18px">
+            <div class="card-head"><div><h3>Findings</h3><p>Values are masked here and were never stored: the report keeps a short lead and the length, nothing more.@(s.SecretsSuppressed > 0 ? $" {s.SecretsSuppressed:N0} further repeats were folded away." : "")</p></div></div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>#</th><th data-sort="s">Severity</th><th data-sort="s">Kind</th><th>Value</th><th data-sort="s">Where it entered</th><th data-sort="n">When, by whom</th><th data-sort="s">Now</th></tr></thead>
+                    <tbody>
+                        @foreach (var x in s.Secrets.Take(60))
+                        {
+                            <tr>
+                                <td class="muted small">@x.Ref</td>
+                                <td><span class="chip @SevTone(x.Severity)">@x.Severity</span></td>
+                                <td>@x.RuleName@if (x.InTestPath) {<small>in tests, docs or examples</small>}</td>
+                                <td><code>@x.Masked</code>@if (x.Occurrences > 1) {<small>seen @x.Occurrences.ToString("N0") times</small>}</td>
+                                <td class="path">@x.File<small>line @x.Line</small></td>
+                                <td data-v="@x.Date.ToUnixTimeSeconds()"><code>@x.Sha</code><small>@Fmt.Date(x.Date) · @x.Author</small></td>
+                                <td data-v="@(x.LiveAtHead ? "a" : "b")">@if (x.LiveAtHead) {<span class="chip @(x.InTestPath ? "warn" : "bad")">@(x.InTestPath ? "at HEAD" : "live at HEAD")</span>} else {<span class="chip">history only</span>}</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (s.Secrets.Count > 60)
+            {
+                <p class="muted small" style="margin-top:10px">Showing 60 of @s.Secrets.Count. The JSON export has them all.</p>
+            }
+        </div>
+    }
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Credential files</h3><p>Files that hold secrets by their nature (<code>.env</code>, key files, keystores, state files), whenever they were committed.</p></div></div>
+            @if (s.SensitiveFiles.Count == 0)
+            {
+                <div class="note good"><div><p>None were ever committed.</p></div></div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>File</th><th>Kind</th><th>Committed</th><th>Now</th></tr></thead>
+                        <tbody>
+                            @foreach (var x in s.SensitiveFiles.Take(12))
+                            {
+                                <tr><td class="path">@x.Path</td><td>@x.Kind@if (x.InTestPath) {<small>among tests or examples</small>}</td><td><code>@x.Sha</code><small>@Fmt.Date(x.Date) · @x.Author</small></td><td>@if (x.AtHead) {<span class="chip @(x.InTestPath ? "warn" : "bad")">at HEAD</span>} else {<span class="chip">history only</span>}</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Signed commits: @Fmt.Pct(s.SignedPct)</h3><p>A signature ties a commit to a key its author holds.@(s.SignatureKinds.Count > 0 ? " " + string.Join(", ", s.SignatureKinds.Select(k => $"{k.Count:N0} {k.Label}")) + "." : "")</p></div></div>
+            @if (s.SignedQuarterly.Count > 1 && s.SignedPct > 0)
+            {
+                @Charts.Trend(s.SignedQuarterly.Select(v => (v.Quarter, v.Value)).ToList(), "%", "Share of commits that are signed, per quarter", 100, 150, "c7")
+            }
+            <ul class="checks" style="margin-top:14px">
+                <li><span class="@(s.HasSecurityPolicy ? "ok" : "no")">@(s.HasSecurityPolicy ? "✓" : "✕")</span><div>Security policy<small>@(s.HasSecurityPolicy ? "SECURITY.md is present" : "No SECURITY.md: no private way to report a vulnerability")</small></div></li>
+                <li><span class="@(s.HasDependencyBot ? "ok" : "no")">@(s.HasDependencyBot ? "✓" : "✕")</span><div>Dependency updates<small>@(s.HasDependencyBot ? "Dependabot or Renovate is configured" : "No Dependabot or Renovate configuration")</small></div></li>
+            </ul>
+        </div>
+    </div>
+</section>

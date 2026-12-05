@@ -1,0 +1,30 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ARK Repo Tracer",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/src/ArkRepoTracer/bin/Debug/net10.0/ArkRepoTracer.dll",
+      "args": [],
+      "cwd": "${workspaceFolder}/src/ArkRepoTracer",
+      "stopAtEntry": false,
+      "console": "internalConsole",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://localhost:5086"
+      },
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "\\bNow listening on:\\s+(https?://\\S+)"
+      }
+    },
+    {
+      "name": "Attach to a running ARK Repo Tracer",
+      "type": "coreclr",
+      "request": "attach",
+      "processName": "ArkRepoTracer"
+    }
+  ]
+}

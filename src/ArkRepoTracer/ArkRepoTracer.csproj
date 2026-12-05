@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ArkRepoTracer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Ark.Rapid.Database" Version="0.0.23" />
+    <!-- Ark.Rapid.Database brings MySqlConnector 2.4.0, which has advisory GHSA-473q-m89c-ghf8 (fixed in 2.6.1).
+         This application only ever opens its own SQLite file; the pin is here to keep the dependency audit clean. -->
+    <PackageReference Include="MySqlConnector" Version="2.6.1" />
+  </ItemGroup>
+
+</Project>

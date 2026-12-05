@@ -1,0 +1,82 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    // The badge belongs to the repository, not to this report: one address, always the newest grade.
+    // A private repository's badge has an address of its own, under a key that is not this report's. It is
+    // given without a link, so nothing leads from where the badge is shown to here.
+    var own = Model.BadgeKey is { } badgeKey ? Url.Content($"~/{ReportAddress.BadgeRoot}/{badgeKey}") : null;
+    var repo = own ?? Url.Content("~/" + r.RepoKey);
+    var preview = $"{repo}/{ReportAddress.BadgeSvg}";
+    var svg = $"{Model.BaseUrl}{preview}";
+    var js = $"{Model.BaseUrl}{repo}/{ReportAddress.BadgeJs}";
+    var link = own is null ? $"{Model.BaseUrl}{repo}" : "";
+    // The grade is in the image. The alt text is pasted into a README once and must stay true after the next trace.
+    const string alt = "ARK score";
+    var (hMin, hMax) = BadgeOptions.PixelRange(BadgeLayout.Horizontal);
+    var (vMin, vMax) = BadgeOptions.PixelRange(BadgeLayout.Vertical);
+}
+<section class="section no-print" id="badge">
+    <div class="card badge-kit" id="badge-kit" data-preview="@preview" data-svg="@svg" data-js="@js" data-link="@link" data-alt="@alt"
+         data-h-min="@hMin" data-h-max="@hMax" data-v-min="@vMin" data-v-max="@vMax">
+        <div class="card-head lead">
+            <span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-2.9 8-7 10-4.1-2-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></span>
+            <div><h2>Show this score</h2><p>A badge for the repository's README or for a web page. Its address never changes: it always shows the grade of the newest trace@(own is null ? ", and links to that report, so a reader can see what the grade is made of" : ""). Paste it once.</p></div>
+        </div>
+
+        <div class="kit">
+            <div class="badge-stage"><img id="badge-preview" src="@preview" alt="@BadgeRenderer.Label(ReportCard.Of(r))" /></div>
+            <div class="stack tight">
+                <div class="badge-opts" id="badge-opts" hidden>
+                    <div class="group" role="group" aria-label="Layout">
+                        <span class="lbl">Layout</span>
+                        <button class="chip on" type="button" data-badge-layout="horizontal" aria-pressed="true">Horizontal</button>
+                        <button class="chip" type="button" data-badge-layout="vertical" aria-pressed="false">Vertical</button>
+                    </div>
+                    <div class="group" role="group" aria-label="Size">
+                        <span class="lbl">Size</span>
+                        <button class="chip" type="button" data-badge-size="s" aria-pressed="false">S</button>
+                        <button class="chip on" type="button" data-badge-size="m" aria-pressed="true">M</button>
+                        <button class="chip" type="button" data-badge-size="l" aria-pressed="false">L</button>
+                        <button class="chip" type="button" data-badge-size="xl" aria-pressed="false">XL</button>
+                        <label class="px"><span id="badge-px-label">or a height of</span> <input class="input" id="badge-px" type="number" inputmode="numeric" min="@hMin" max="@hMax" placeholder="@BadgeRenderer.PillHeight" /> px</label>
+                    </div>
+                </div>
+
+                <div class="snip">
+                    <p><b>README</b> <span class="muted small">Markdown. Paste it under the title.</span></p>
+                    <div class="copy"><code id="badge-md">@(link.Length > 0 ? $"[![{alt}]({svg})]({link})" : $"![{alt}]({svg})")</code><button class="btn small" type="button" data-copy="badge-md">Copy</button></div>
+                </div>
+                <div class="snip">
+                    <p><b>Web page, as an image</b> <span class="muted small">HTML. Nothing runs on your page.</span></p>
+                    <div class="copy"><code id="badge-html">@(link.Length > 0 ? $"<a href=\"{link}\"><img src=\"{svg}\" alt=\"{alt}\"></a>" : $"<img src=\"{svg}\" alt=\"{alt}\">")</code><button class="btn quiet small" type="button" data-copy="badge-html">Copy</button></div>
+                </div>
+                <div class="snip">
+                    <p><b>Web page, as a script</b> <span class="muted small">One tag. It adds the image at its size@(own is null ? ", the alt text and the link" : " and the alt text") where the tag stands.</span></p>
+                    <div class="copy"><code id="badge-js">&lt;script async src="@js"&gt;&lt;/script&gt;</code><button class="btn quiet small" type="button" data-copy="badge-js">Copy</button></div>
+                </div>
+            </div>
+        </div>
+
+        <p class="muted small" style="margin-top:16px">Layout and size travel in the address: <code>?layout=vertical</code>, and <code>?size=</code> with <code>s</code>, <code>m</code>, <code>l</code>, <code>xl</code> or a number of pixels (the height of a horizontal badge, @hMin to @hMax; the width of a vertical one, @vMin to @vMax). Both show the grade on a seal, with the score. The vertical one adds @(Model.ByPrivateKey ? "the day it was traced" : "the repository's name and the day it was traced").</p>
+        @if (own is not null)
+        {
+            <div class="note good" style="margin-top:14px"><div>
+                <p><b>Add this badge to your GitHub README, your profile or your site, and show what your repository scored.</b><sup>*</sup></p>
+                <p>Paste it once. Each new trace moves it to the latest grade.</p>
+                <p class="muted small" style="margin-top:8px"><sup>*</sup> Your repository is private, so its badge has a random address of its own. It shows the grade, the score and the day of the trace, and nothing else: it does not name your repository, it does not link to this report, and its address is a different key from this page's, so nobody can get from the badge to the report or to your repository. It cannot be guessed, and this host never lists it. Share it as freely as you like.@(Model.RetainDays > 0 ? $" The newest report stays on this host as the evidence behind the badge; older ones are removed after {Model.RetainDays} days." : "")</p>
+            </div></div>
+        }
+        else if (Model.ByPrivateKey)
+        {
+            @* A report from before badges had a key of their own, or made while the host's record could not be read. *@
+            <div class="note" style="margin-top:14px"><div>
+                <p><b>This badge shares its address with this report.</b></p>
+                <p class="muted small">Your repository is private, so the badge lives at a random address that cannot be guessed, and it never names your repository. It does link to this report, so whoever sees the badge can read the report too: your repository's own README is a natural home for it. Trace the repository again to get a badge with an address of its own, which can go anywhere.</p>
+            </div></div>
+        }
+        else if (Model.RetainDays > 0)
+        {
+            <p class="muted small" style="margin-top:6px">The report a badge was made from is kept for as long as it is the newest, so the badge always leads to its evidence. Older reports are removed after @Model.RetainDays days.</p>
+        }
+    </div>
+</section>

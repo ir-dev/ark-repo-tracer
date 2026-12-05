@@ -1,0 +1,64 @@
+namespace ArkRepoTracer.Services;
+
+/// <summary>The "Tracer" configuration section. Every value has a safe default.</summary>
+public sealed class TracerOptions
+{
+    /// <summary>Where finished reports and the trace record are kept. Relative paths are under the content root.</summary>
+    public string DataPath { get; set; } = "App_Data";
+
+    /// <summary>The data folder as a full path.</summary>
+    public string DataRoot(string contentRoot) => Path.IsPathRooted(DataPath) ? DataPath : Path.Combine(contentRoot, DataPath);
+
+    /// <summary>Where clones live while a trace runs. Empty = the system temp folder.</summary>
+    public string WorkPath { get; set; } = "";
+
+    public string GitPath { get; set; } = "git";
+
+    public int MaxConcurrentTraces { get; set; } = 2;
+    public int MaxQueuedTraces { get; set; } = 20;
+
+    /// <summary>A clone that grows past this is stopped.</summary>
+    public int MaxRepoSizeMb { get; set; } = 4096;
+
+    public int CloneTimeoutMinutes { get; set; } = 30;
+
+    /// <summary>Time budget for reading every diff in history (secrets, debt markers). Past it the scan is marked partial.</summary>
+    public int PatchScanMinutes { get; set; } = 20;
+
+    /// <summary>Files larger than this are not read line by line at HEAD.</summary>
+    public int MaxLineCountFileKb { get; set; } = 1024;
+
+    /// <summary>Allow repositories on private or loopback addresses (self-hosted forges on an intranet).</summary>
+    public bool AllowPrivateHosts { get; set; }
+
+    /// <summary>Allow local paths and file:// (development and tests only).</summary>
+    public bool AllowLocalPaths { get; set; }
+
+    /// <summary>Traces started per client address per hour.</summary>
+    public int TracesPerHourPerClient { get; set; } = 12;
+
+    /// <summary>Clones running against one host at once. One by default: a large repository is a long download, and two at a time is twice the load on its host.</summary>
+    public int MaxClonesPerHost { get; set; } = 1;
+
+    /// <summary>
+    /// A public repository whose branches and tags have not moved since its last report gets that report again,
+    /// instead of a second clone, for this many hours. 0 always traces again.
+    /// </summary>
+    public int ReuseUnchangedHours { get; set; } = 24;
+
+    /// <summary>List recent reports of public repositories on the home page. Off by default: a report link is otherwise known only to whoever ran the trace.</summary>
+    public bool ListPublicReports { get; set; }
+}
+
+/// <summary>The "GitHub" configuration section.</summary>
+public sealed class GitHubOptions
+{
+    /// <summary>Client id of a GitHub OAuth app with the device flow enabled. Empty = the "Authorize with GitHub" option is hidden.</summary>
+    public string DeviceFlowClientId { get; set; } = "";
+
+    /// <summary>Optional token for the host's own metadata calls on public repositories (raises the API rate limit). Never used to read a repository a visitor could not read.</summary>
+    public string ApiToken { get; set; } = "";
+
+    public string ApiBase { get; set; } = "https://api.github.com";
+    public string WebBase { get; set; } = "https://github.com";
+}

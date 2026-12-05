@@ -1,0 +1,138 @@
+﻿@model HomeViewModel
+@{ ViewData["Title"] = "Trace any git repository, first commit to last"; }
+
+<section class="hero">
+    <div class="wrap">
+        <h1>Every repository has a story. <em>Read all of it.</em></h1>
+        <p class="lede">Paste a repository. ARK Repo Tracer walks its history from the first commit to the last and hands back one honest report: who built it, how it is holding up, and what is hiding in it.</p>
+
+        <form class="tracer" id="tracer" autocomplete="off" novalidate>
+            <div class="row">
+                <label class="sr" for="repo">Repository link, owner/repo, or clone command</label>
+                <input class="input" id="repo" name="input" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
+                       placeholder="github.com/owner/repo · owner/repo · git clone … · any git URL" value="@Model.Prefill" maxlength="2000" autofocus />
+                <button class="btn" id="go" type="submit">Trace it</button>
+            </div>
+            <div class="read" id="read" aria-live="polite">
+                <span>Understands browser links, clone URLs (https or SSH), <code>owner/repo</code>, <code>git clone …</code>, <code>gh repo clone …</code>, GitLab, Bitbucket, Azure DevOps, gists and GitHub repository ids.</span>
+            </div>
+
+            <div class="card tone warn access" id="access" hidden>
+                <h2><span id="access-title">This repository needs your permission</span></h2>
+                <p id="access-msg" style="margin-top:6px"></p>
+
+                <div id="device" hidden>
+                    <div class="actions">
+                        <button class="btn" id="device-go" type="button">Authorise with GitHub</button>
+                        <span class="muted small">Nothing to copy or create: approve a one-time code on github.com.</span>
+                    </div>
+                    <div id="device-wait" hidden style="margin-top:14px">
+                        <p>Open <a id="device-url" href="#" target="_blank" rel="noopener noreferrer">github.com/login/device</a> and enter this code:</p>
+                        <p style="margin-top:10px"><span class="device-code" id="device-code"></span></p>
+                        <p class="muted small" id="device-state" style="margin-top:8px">Waiting for you to approve…</p>
+                    </div>
+                    <div class="or">or lend a token</div>
+                </div>
+
+                <p><b id="help-label">Read-only access token</b> <a id="help-url" href="#" target="_blank" rel="noopener noreferrer" class="small">Create one</a></p>
+                <ol id="help-steps"></ol>
+                <div class="fields" id="fields">
+                    <label class="field" id="user-field">User name <span class="muted" style="font-weight:400">(only if your host needs one)</span>
+                        <input class="input" id="username" name="username" type="text" autocomplete="off" spellcheck="false" maxlength="256" />
+                    </label>
+                    <label class="field">Token
+                        <input class="input" id="token" name="token" type="password" autocomplete="off" spellcheck="false" maxlength="4096" />
+                    </label>
+                </div>
+                <div class="actions">
+                    <button class="btn" id="lend" type="submit">Lend access and trace</button>
+                    <button class="btn quiet" id="access-cancel" type="button">Cancel</button>
+                </div>
+                <ul class="promise">
+                    <li>Used for one clone, and sent only to the repository's own host.</li>
+                    <li>Held in memory. Never written to disk, to a log, or into the report.</li>
+                    <li>Discarded the moment the clone finishes. The copy is deleted when the report is ready.</li>
+                    <li>The report carries a ledger showing when each of those things happened.</li>
+                </ul>
+            </div>
+        </form>
+    </div>
+</section>
+
+<section class="band" id="how">
+    <div class="wrap">
+        <ol class="steps" id="steps">
+            <li data-step="1" class="on"><h3>Paste anything</h3><p>A link from your browser, a clone command from a README, an SSH address, or just <code>owner/repo</code>. It is read for what it means.</p></li>
+            <li data-step="2"><h3>Access is checked</h3><p>The host is asked, without any credential, whether the repository is public. A token is never used where none is needed.</p></li>
+            <li data-step="3"><h3>Private? Lend access once</h3><p>A read-only token, or a one-time approval on GitHub. It lives in memory for a single clone and is then discarded.</p></li>
+            <li data-step="4"><h3>Every commit is traced</h3><p>All branches, all tags, every line ever added or removed. The copy is deleted; the report stays.</p></li>
+        </ol>
+    </div>
+</section>
+
+<section class="band alt">
+    <div class="wrap">
+        <h2>What the report tells you</h2>
+        <p class="sub">One page, built from the full history rather than a snapshot. Every number can be traced back to the commits behind it.</p>
+        <div class="grid g3">
+            <div class="card flat feature"><h3><span class="dot"></span>ARK score</h3><p>A grade from A+ to F across seven dimensions. Every point lost is listed with its reason, the top fixes are ranked for you, and a badge shows the grade in your README or on your site.</p></div>
+            <div class="card flat feature"><h3><span class="dot plum"></span>The story</h3><p>The history cut into eras (launch, full sail, dry dock, second wind) with the milestones that shaped it and a fingerprint unique to the repository.</p></div>
+            <div class="card flat feature"><h3><span class="dot fathom"></span>People and bus factor</h3><p>Who really carries the code: authorship per file, the truck factor, knowledge that left with its author, time zones, onboarding and attrition.</p></div>
+            <div class="card flat feature"><h3><span class="dot amber"></span>Hotspots and hidden coupling</h3><p>The files that are both complex and constantly changing, and the pairs in different modules that secretly change together.</p></div>
+            <div class="card flat feature"><h3><span class="dot green"></span>Quality of the work</h3><p>What kind of work is done, commit size and message care, tests travelling with code, rework, TODO debt and silenced warnings over time.</p></div>
+            <div class="card flat feature"><h3><span class="dot red"></span>Failures</h3><p>Reverts and how long the bad change lived, quick "oops" corrections, fix magnets, committed merge conflicts, and recent CI results.</p></div>
+            <div class="card flat feature"><h3><span class="dot red"></span>Secrets</h3><p>Credentials in any commit ever made, including ones "deleted" years ago, marked live or buried. Shown masked: the report never holds a secret.</p></div>
+            <div class="card flat feature"><h3><span class="dot green"></span>Repository hygiene</h3><p>Licence, CI, tests, security policy, lockfiles, stale branches, committed build output, and large files that only history still carries.</p></div>
+            <div class="card flat feature"><h3><span class="dot fathom"></span>AI contribution</h3><p>Which AI agents wrote part of it, how much, and since when: counted only from what the commits declare, by <a href="~/method/ai">a rule book you can read</a>.</p></div>
+            <div class="card flat feature"><h3><span class="dot amber"></span>Fix-it prompts</h3><p>Recommendations on security, CI/CD, visibility and promotion, each written as a prompt to paste into an AI coding agent or download as Markdown.</p></div>
+            <div class="card flat feature"><h3><span class="dot plum"></span>The ship's log</h3><p>Awards for the crew, the mood of the commit messages, favourite hours and records.</p></div>
+        </div>
+    </div>
+</section>
+
+<section class="band" id="handling">
+    <div class="wrap">
+        <h2>How your code is handled</h2>
+        <p class="sub">A trace needs a copy of the repository for a few minutes. This is everything that happens to it.</p>
+        <div class="grid g2">
+            <div class="card flat">
+                <h3>While the trace runs</h3>
+                <ul class="promise">
+                    <li>One bare clone into a scratch folder. No code is checked out or executed, and repository hooks cannot run.</li>
+                    <li>Only https is spoken, only to the host you named. Private network addresses are refused.</li>
+                    <li>This host's own git logins are sealed off, so a trace can only ever read what you could.</li>
+                    <li>A lent token travels in the memory of one process, bound to one host, and is wiped after the clone.</li>
+                </ul>
+            </div>
+            <div class="card flat">
+                <h3>Afterwards</h3>
+                <ul class="promise">
+                    <li>The clone is deleted before the report is stored. Source code is never kept.</li>
+                    <li>The report holds statistics, file paths, commit subjects and names. Secrets appear masked and e-mail addresses are shortened.</li>
+                    <li>A public repository's report is filed under its name. A repository that needed a credential gets an unguessable link instead, and is never listed.</li>
+                    <li>You can delete a report you started from its own page. @(Model.RetainDays > 0 ? $"Otherwise older reports are removed after {Model.RetainDays} days. The newest one of a repository stays, as the evidence for its badge." : "")</li>
+                    <li>This host notes each request for a trace: the repository, the time, and the address and browser it came from. That note stays on the host and is not part of any report.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</section>
+
+@if (Model.Recent.Count > 0)
+{
+    <section class="band alt">
+        <div class="wrap">
+            <h2>Recently traced public repositories</h2>
+            <p class="sub">Private repositories never appear here.</p>
+            <div class="recent">
+                @foreach (var c in Model.Recent)
+                {
+                    <a href="~/@c.Folder/@ReportAddress.ReportHtml">
+                        <span class="grade @Fmt.GradeTone(c.Grade)">@c.Grade</span>
+                        <span style="min-width:0"><b>@c.Name</b><span>@c.Provider · @Fmt.Compact(c.Commits) commits · @Fmt.Compact(c.People) people</span></span>
+                    </a>
+                }
+            </div>
+        </div>
+    </section>
+}

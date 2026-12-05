@@ -1,0 +1,44 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+}
+<section class="section" id="access">
+    <header><h2>Access and export</h2><p>How this host got to read the repository, what it kept, and how to take the report with you.</p></header>
+    <div class="grid g2">
+        <div class="card tone @(r.Access.Mode == "public" ? "good" : "plum")">
+            <div class="card-head"><div><h3>Access ledger</h3><p>@r.Access.Summary</p></div></div>
+            <ol class="ledger">
+                @foreach (var e in r.Access.Events)
+                {
+                    <li><time datetime="@e.At.ToString("o")">@e.At.UtcDateTime.ToString("HH:mm:ss") UTC</time><span>@e.Text</span></li>
+                }
+            </ol>
+            <dl class="dl" style="margin-top:16px">
+                <dt>Trace took</dt><dd>@Fmt.Duration(r.DurationSeconds)</dd>
+                <dt>Kept on this host</dt><dd>this report@(Model.RetainDays > 0 ? (Model.IsLatest ? $", for as long as it is the newest of this repository and then until it is {Model.RetainDays} days old" : $", for {Model.RetainDays} days") : ""), and a note of the request: its time, and the address and browser it came from</dd>
+                <dt>Engine</dt><dd>ARK Repo Tracer @r.EngineVersion</dd>
+            </dl>
+        </div>
+        <div class="card no-print">
+            <div class="card-head"><div><h3>Take it with you</h3><p>@(Model.ByPrivateKey ? "This repository needed a credential, so its report has an address that cannot be guessed. The link is the only key: share it only with people who may read the repository." : "This report is filed under the repository's name. Anyone who knows the repository can open it.")</p></div></div>
+            <div class="chips">
+                <button class="btn small" id="print" type="button">Print or save as PDF</button>
+                <a class="btn quiet small" href="~/@Model.Folder/report.md">Markdown summary</a>
+                <a class="btn quiet small" href="~/@Model.Folder/report.json">Full data (JSON)</a>
+                <a class="btn quiet small" href="#badge">Get the badge</a>
+                <a class="btn quiet small" href="~/?repo=@Uri.EscapeDataString(r.Repo.WebUrl)">Trace again</a>
+            </div>
+            @if (Model.CanDelete)
+            {
+                <form method="post" action="~/@Model.Folder/delete" data-confirm="Delete this report for good?" style="margin-top:22px">
+                    @Html.AntiForgeryToken()
+                    <button class="btn danger small" type="submit">Delete this report</button>
+                </form>
+            }
+            else
+            {
+                <p class="muted small" style="margin-top:22px">Only the browser that started this trace can delete its report.@(Model.RetainDays > 0 ? $" Otherwise it is removed after {Model.RetainDays} days, unless it is still the newest report of this repository: that one is kept as the evidence for the badge." : "")</p>
+            }
+        </div>
+    </div>
+</section>

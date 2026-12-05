@@ -1,0 +1,30 @@
+@model TraceViewModel
+@{ ViewData["Title"] = "Tracing " + Model.RepoName; ViewData["NoIndex"] = true; }
+
+<div class="wrap narrow" style="padding-top:44px">
+    <div class="card" id="watch" data-id="@Model.Id">
+        <div class="split">
+            <div style="min-width:0">
+                <p class="muted small">@Model.Provider · @(Model.Private ? "private, with access you lent" : "public")</p>
+                <h1 style="overflow-wrap:anywhere">Tracing @Model.RepoName</h1>
+            </div>
+            <span class="chip" id="elapsed">starting…</span>
+        </div>
+        <p class="muted" id="queue" style="margin-top:8px" hidden></p>
+
+        <ol class="phases" id="phases" style="margin-top:18px" aria-live="polite"></ol>
+
+        <div class="note bad" id="failed" hidden style="margin-top:16px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.1"/></svg>
+            <div><p><b>The trace did not finish.</b></p><p id="failed-msg"></p><p style="margin-top:10px"><a class="btn small" href="~/">Try another repository</a></p></div>
+        </div>
+
+        <div class="split" style="margin-top:18px">
+            <p class="muted small">You can leave this page: the trace carries on, and this link will open the report when it is ready.</p>
+            @if (Model.CanCancel)
+            {
+                <button class="btn quiet small" id="cancel" type="button">Cancel trace</button>
+            }
+        </div>
+    </div>
+</div>

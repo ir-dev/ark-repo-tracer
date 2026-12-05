@@ -1,0 +1,86 @@
+@model ReportViewModel
+@{
+    var r = Model.Report;
+    var a = r.Activity;
+    var monthly = a.Monthly.Select(m => (Fmt.MonthLabel(m.Month), (double)m.Commits)).ToList();
+    var zonesMax = a.TimeZones.Count == 0 ? 1 : a.TimeZones.Max(z => z.Commits);
+    var trendTone = a.TrendPct >= 10 ? "good" : a.TrendPct <= -30 ? "bad" : "";
+}
+<section class="section" id="activity">
+    <header><h2>Activity</h2><p>When the work happens: over the years, across the week, and around the clock in each author's own time zone.</p></header>
+
+    <div class="kpis">
+        <div class="kpi @trendTone"><b>@(a.TrendPct > 0 ? "+" : "")@a.TrendPct.ToString("0")%</b><span>last 6 months vs. the 6 before</span><em>@a.Last6Months.ToString("N0") vs. @a.Prev6Months.ToString("N0") commits</em></div>
+        <div class="kpi"><b>@a.DaysSinceLastCommit.ToString("N0")</b><span>days since the last commit</span></div>
+        <div class="kpi"><b>@a.CommitsPerActiveDay</b><span>commits per active day</span></div>
+        <div class="kpi"><b>@Fmt.Pct(a.WeekendPct)</b><span>of commits on a weekend</span></div>
+        <div class="kpi"><b>@Fmt.Pct(a.OffHoursPct)</b><span>between 22:00 and 06:00</span></div>
+        <div class="kpi"><b>@a.LongestStreakDays</b><span>day streak, the longest</span><em>@a.StreakFrom to @a.StreakTo</em></div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h3>Commits per month</h3><p>Every branch and tag, merges included.</p></div></div>
+        @Charts.Area(monthly, "commits", "Commits per month over the life of the repository")
+        <details class="more">
+            <summary>Year by year, as a table</summary>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Year</th><th class="n">Commits</th><th class="n">People</th><th class="n">Lines added</th><th class="n">Lines deleted</th></tr></thead>
+                    <tbody>
+                        @foreach (var y in a.Yearly)
+                        {
+                            <tr><td>@y.Year</td><td class="n">@y.Commits.ToString("N0")</td><td class="n">@y.Authors.ToString("N0")</td><td class="n plus">+@y.Added.ToString("N0")</td><td class="n minus">−@y.Deleted.ToString("N0")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>The working week</h3><p>Commits by weekday and hour, in the author's local time. Darker is busier.</p></div></div>
+            <div class="heat-scroll">@Charts.PunchCard(a.PunchCard)</div>
+            <div class="legend"><span>Fewer</span><span><i class="bg-h0"></i><i class="bg-h1"></i><i class="bg-h2"></i><i class="bg-h3"></i><i class="bg-h4"></i><i class="bg-h5"></i></span><span>More</span></div>
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>The last year of activity</h3><p>One square per day, up to the latest commit.</p></div></div>
+            <div class="heat-scroll">@Charts.Calendar(a.Calendar.Select(d => (d.Date, d.Commits)).ToList())</div>
+            <div class="legend"><span>Fewer</span><span><i class="bg-h0"></i><i class="bg-h1"></i><i class="bg-h2"></i><i class="bg-h3"></i><i class="bg-h4"></i><i class="bg-h5"></i></span><span>More</span></div>
+        </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:18px">
+        <div class="card">
+            <div class="card-head"><div><h3>Around the world</h3><p>Commits by the UTC offset recorded in each commit. A wide spread means work follows the sun.</p></div></div>
+            <partial name="_Bars" model="@(new BarList(a.TimeZones.OrderByDescending(z => z.Commits).Take(10).Select(z => new BarRow(z.Offset, z.Commits, z.Commits.ToString("N0"), $"{z.People} {(z.People == 1 ? "person" : "people")}")).ToList()))" />
+        </div>
+        <div class="card">
+            <div class="card-head"><div><h3>Release cadence</h3><p>From tags. Tags cut within the same hour count as one release.</p></div></div>
+            @if (a.Releases.Tags == 0)
+            {
+                <p class="empty">No tags: nothing in the history marks a release.</p>
+            }
+            else
+            {
+                <dl class="dl" style="margin-bottom:12px">
+                    <dt>Tags</dt><dd>@a.Releases.Tags.ToString("N0") (@Fmt.Pct(a.Releases.SemverPct) semantic versions)</dd>
+                    <dt>Typical gap</dt><dd>@(a.Releases.MedianDaysBetween is { } med ? $"{med:0.#} days" : "—")</dd>
+                    <dt>Last release</dt><dd>@(a.Releases.DaysSinceLast is { } since ? $"{since:N0} days ago" : "—")</dd>
+                    <dt>Unreleased commits</dt><dd>@a.Releases.UnreleasedCommits.ToString("N0")</dd>
+                </dl>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Tag</th><th>Date</th><th class="n">Days since previous</th><th class="n">Commits in it</th></tr></thead>
+                        <tbody>
+                            @foreach (var t in a.Releases.Recent.Take(8))
+                            {
+                                <tr><td class="path">@t.Name</td><td>@Fmt.Date(t.Date)</td><td class="n">@(t.DaysSincePrevious?.ToString("N0") ?? "—")</td><td class="n">@(t.CommitsSincePrevious?.ToString("N0") ?? "—")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</section>
