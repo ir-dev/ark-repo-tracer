@@ -57,6 +57,23 @@ jobs:
             echo "Seeded an empty sync state: this run uploads everything."
           fi
 
+      # IIS runs the app in-process (web.config hostingModel="inprocess"), so its worker process holds the
+      # app's DLLs open and overwriting one fails with "550 The process cannot access the file because it is
+      # being used by another process". An app_offline.htm in the site root makes the ASP.NET Core Module
+      # stop the app and release those files (it then serves that page with a 503). The module waits up to
+      # its shutdownTimeLimit (10 s by default) for a graceful stop before it kills the app, hence the pause.
+      - name: Take the site offline
+        id: offline
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          curl -sS --ssl-reqd --user "$FTP_USERNAME:$FTP_PASSWORD" \
+            -T deploy/app_offline.htm "ftp://$FTP_SERVER/${FTP_SERVER_DIR}app_offline.htm"
+          echo "app_offline.htm uploaded; giving the app time to stop and release its files."
+          sleep 20
+
       - name: Upload over FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
@@ -69,3 +86,16 @@ jobs:
           # Keep runtime data (SQLite, reports, clones) across deploys.
           exclude: |
             **/App_Data/**
+
+      # Runs even when the upload failed, so a failed deploy never leaves the site on the maintenance page.
+      # A -Q command is sent before curl changes directory, so DELE takes the path from the FTP root.
+      - name: Bring the site back online
+        if: always() && steps.offline.outcome == 'success'
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          curl -sS --ssl-reqd --user "$FTP_USERNAME:$FTP_PASSWORD" \
+            -Q "DELE ${FTP_SERVER_DIR}app_offline.htm" --list-only -o /dev/null "ftp://$FTP_SERVER/$FTP_SERVER_DIR"
+          echo "app_offline.htm removed; the next request starts the new version."

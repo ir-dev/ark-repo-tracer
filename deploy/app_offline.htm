@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!--
+  Uploaded to the site root by .github/workflows/deploy.yml for the length of an FTP upload, then deleted.
+  While it is there, the ASP.NET Core Module stops the app (releasing its locks on the DLLs, so they can be
+  overwritten) and answers every request with this page and a 503. It must stay self-contained: the app that
+  serves /css and /brand is not running while this page is shown. Kept outside src/ so publish never ships it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="refresh" content="20" />
+<title>Updating · ARK Repo Tracer</title>
+<style>
+  :root { --bg: #f6f2ea; --ink: #142b33; --muted: #5b6e6f; --accent: #2a5d66; --card: #fffdf8; --line: #e5ded1; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0c1a1f; --ink: #eee8dc; --muted: #9aaeab; --accent: #8fbfae; --card: #12262d; --line: #223a42; }
+  }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 30rem; margin: 1.5rem; padding: 2rem 2.25rem; background: var(--card);
+         border: 1px solid var(--line); border-radius: 14px; }
+  .wordmark { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+  .wordmark b { font-weight: 800; letter-spacing: 0.04em; color: var(--accent); }
+  h1 { font-size: 1.125rem; margin: 1.25rem 0 0.25rem; }
+  p { margin: 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="wordmark"><b>ARK</b> Repo Tracer</div>
+  <h1>Updating to a new version</h1>
+  <p>This takes about a minute, and the page reloads by itself. Saved reports are kept.</p>
+</main>
+</body>
+</html>
