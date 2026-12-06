@@ -63,6 +63,8 @@ public sealed class UsageFindings
     public string? Culprit { get; private init; }
     public string? CulpritWhy { get; private init; }
     public LexiconDocument? Lexicon { get; private init; }
+    /// <summary>What to do about what Plan health finds over or worth watching, in plain words (see <see cref="UsageRecommendations"/>).</summary>
+    public IReadOnlyList<PlanAdvice> Advice { get; private init; } = [];
 
     private enum Role { Meter, Share, Pointer, Explainer }
 
@@ -157,6 +159,7 @@ public sealed class UsageFindings
         var reported = findings.Select(f => f.Finding.Problem.Id).ToHashSet(StringComparer.Ordinal);
         // Which half is to blame is said only where there is a storage problem to blame it for.
         var storage = reported.Overlaps(["storage.shared.over-plan", "actions.storage.artifacts", "packages.storage.excessive"]);
+        var ordered = findings.OrderByDescending(f => f.Rank).ThenBy(f => f.Order).Select(f => f.Finding).ToList();
         return new UsageFindings
         {
             Available = true,
@@ -164,8 +167,9 @@ public sealed class UsageFindings
             Culprit = storage ? culprit : null,
             CulpritWhy = storage ? why : null,
             Signals = results.Values.ToList(),
-            Findings = findings.OrderByDescending(f => f.Rank).ThenBy(f => f.Order).Select(f => f.Finding).ToList(),
+            Findings = ordered,
             NotRead = results.Values.Where(r => r.State == SignalState.NotRead && !reported.Contains(r.Problem.Id)).ToList(),
+            Advice = UsageRecommendations.For(reading, ordered, lexicon),
         };
     }
 

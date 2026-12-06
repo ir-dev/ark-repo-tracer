@@ -26,6 +26,8 @@ public class UsageLexiconTests
         Assert.Equal(9, lex.Problems.Count);
         Assert.Equal(52, lex.Resolutions.Count);
         Assert.Equal(48, lex.Problems.Sum(p => p.Signals.Count));
+        Assert.Equal(2, lex.Version);
+        Assert.Equal(["recommend.shared-storage-artifacts", "recommend.shared-storage-packages"], lex.Recommendations.Select(r => r.Id));
         string[] placeholders = ["{owner}", "{owner_api}", "{package}", "{package_api}", "{package_type}", "{repo}", "{version_id}"];
         Assert.Equal(placeholders.Order(StringComparer.Ordinal), lex.Placeholders.Keys.Order(StringComparer.Ordinal));
         var lexicon = new UsageLexicon(NullLogger<UsageLexicon>.Instance);
@@ -34,6 +36,9 @@ public class UsageLexiconTests
         // Every resolution a problem lists is there, and every one is listed by some problem.
         Assert.All(lex.Problems.SelectMany(p => p.Resolutions), id => Assert.True(lexicon.Resolutions.ContainsKey(id), id));
         Assert.All(lex.Resolutions, r => Assert.Contains(lex.Problems, p => p.Resolutions.Contains(r.Id)));
+        // Every step of a recommendation leads to a resolution, and every recommendation starts with something to do whatever the look shows.
+        Assert.All(lex.Recommendations.SelectMany(r => r.Steps), s => Assert.True(lexicon.Resolutions.ContainsKey(s.Resolution), s.Resolution));
+        Assert.All(lex.Recommendations, r => Assert.Equal("always", r.Steps[0].When));
     }
 
     // SHA-256 of names that must never be in the file (the account, the owner, the repositories the research was done
@@ -97,6 +102,10 @@ public class UsageLexiconTests
         { "a missing key", "resolutions[0] without summary" },
         { "a resolution fixing an unknown cause", "resolutions[0].fixes += no-such-cause" },
         { "a bad enum", "resolutions[0].risk = extreme" },
+        { "a recommendation step leading nowhere", "recommendations[0].steps[0].resolution = no.such-resolution" },
+        { "a step whose condition the app cannot tell", "recommendations[0].steps[0].when = sometimes" },
+        { "two recommendations for one half", "recommendations[1].for = recommendations[0].for" },
+        { "an unpaired backtick", "recommendations[0].steps[0].how += `" },
     };
 
     private static byte[] Break(string how)
@@ -127,9 +136,27 @@ public class UsageLexiconTests
             case "resolutions[0] without summary": resolutions[0]!.AsObject().Remove("summary"); break;
             case "resolutions[0].fixes += no-such-cause": resolutions[0]!["fixes"]!.AsArray().Add("no-such-cause"); break;
             case "resolutions[0].risk = extreme": resolutions[0]!["risk"] = "extreme"; break;
+            case "recommendations[0].steps[0].resolution = no.such-resolution": root["recommendations"]![0]!["steps"]![0]!["resolution"] = "no.such-resolution"; break;
+            case "recommendations[0].steps[0].when = sometimes": root["recommendations"]![0]!["steps"]![0]!["when"] = "sometimes"; break;
+            case "recommendations[1].for = recommendations[0].for": root["recommendations"]![1]!["for"] = root["recommendations"]![0]!["for"]!.GetValue<string>(); break;
+            case "recommendations[0].steps[0].how += `":
+                var firstStep = root["recommendations"]![0]!["steps"]![0]!;
+                firstStep["how"] = firstStep["how"]!.GetValue<string>() + " `retention-days";
+                break;
             default: throw new ArgumentOutOfRangeException(nameof(how));
         }
         return Encoding.UTF8.GetBytes(root.ToJsonString());
+    }
+
+    [Fact]
+    public void A_recommendations_code_is_shown_as_code_and_everything_else_is_encoded()
+    {
+        var html = UsageLexicon.Inline("Add `if: a != 'b'` to <the step> & save.").ToString();
+
+        Assert.StartsWith("Add <code>if: a != ", html);
+        Assert.Contains("</code> to &lt;the step&gt; &amp; save.", html);
+        Assert.DoesNotContain("<the step>", html);
+        Assert.DoesNotContain("`", html);
     }
 
     [Theory]

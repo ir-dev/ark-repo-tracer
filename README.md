@@ -156,10 +156,20 @@ traced in full. The ARK score never depends on what was lent (see [How the ARK s
 **Plan health** sits at the top of the section: a status, never a grade. It reads *on track*, *watch* (80% of an
 included amount, ahead of the month's pace, or Actions compute past its included amount with nothing billed, since
 GitHub counts free public-repository minutes in the same total) or *over* (any other included amount used up, or
-anything billed). The package counts feed it too: private packages and versions, untagged and old versions. It
-each check that needs access nobody lent is listed as not read, with what it needs. It is not part of the ARK
-score, is never stored, and is shown only to the browser that read it. Its rules are on the same method page,
-under [`/method/score#plan-health`](#how-the-ark-score-is-decided).
+anything billed). The package counts feed it too, as evidence that never moves the status: private packages and
+versions, untagged and old versions. Each check is a row of its own, with the band it fell in, in words; each check
+that needs access nobody lent is listed as not read, with what it needs. It is not part of the ARK score, is never
+stored, and is shown only to the browser that read it. Its rules are on the same method page, under
+[`/method/score#plan-health`](#how-the-ark-score-is-decided).
+
+**What to do** comes first on the card when a meter is over or close to it: the usage lexicon's recommendation for
+that meter, in plain words. For the shared storage meter it picks by which half holds the storage (Actions
+artifacts or private packages; both, the larger first, when neither holds three quarters of it). It says what the
+look shows (the split, which repository to start with, whether this month already counts more than the plan
+includes for the whole month and when the count starts again, or by when it will), then the steps in order, each
+linked to its resolution with the commands filled in. A step that applies only sometimes (a small budget to get
+through a month that is already over; making public a private package of a public repository) is shown only when
+the look shows it applies. Nothing is run.
 
 | Part | What is in it | What it needs |
 |---|---|---|
@@ -174,7 +184,10 @@ under [`/method/score#plan-health`](#how-the-ark-score-is-decided).
 (`src/ArkRepoTracer/Lexicon/github-usage-lexicon.json`, embedded in the build): nine problems (the shared storage
 over the plan, artifacts filling it, packages, the Actions cache, compute pace, Git LFS, repository size, package
 data transfer, billing), each with the signals that show it, its likely causes, and every resolution best first, with
-impact, effort, risk, whether it can be undone, steps, commands, caveats and sources. A signal fires only from
+impact, effort, risk, whether it can be undone, steps, commands, caveats and sources. Its `recommendations` say in
+plain words which few resolutions to do first, in order, and what to expect: one for each half of the shared
+storage meter so far, each step tied to a resolution and to a condition the app can tell from a look (`always`,
+`month-over`, `public-repo-packages`). Plan health shows them (above). A signal fires only from
 measured figures; one whose facts need access nobody lent is listed as not read, with what it needs, never as fine.
 GitHub bills artifacts and private packages from one storage meter, so a finding says which half of it is to blame.
 Without access the findings still run on what anyone may see (the repository's artifacts and cache).

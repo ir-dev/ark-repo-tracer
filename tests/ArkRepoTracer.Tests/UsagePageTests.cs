@@ -143,6 +143,38 @@ public sealed class UsagePageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Plan_health_says_what_to_do_first_and_lists_each_check_on_a_row_of_its_own()
+    {
+        var ownerKey = GitHubGrants.NewHandle();
+        var look = await PlanAdviceTests.Look(PlanAdviceTests.ArtifactsMonthOver, ownerKey: ownerKey);
+        _looks.Put(look);
+
+        var (status, html, _) = await Get($"/usage/{look.Id}", ownerKey);
+        var text = WebUtility.HtmlDecode(html);
+        var card = html[html.IndexOf("id=\"plan-health\"", StringComparison.Ordinal)..];
+        card = card[..card.IndexOf("id=\"intake\"", StringComparison.Ordinal)];
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        // What to do, in plain words, before the checks.
+        Assert.Contains("id=\"plan-advice-1\"", card);
+        Assert.True(card.IndexOf("id=\"plan-advice-1\"", StringComparison.Ordinal) < card.IndexOf("class=\"factors plan-factors\"", StringComparison.Ordinal));
+        Assert.Contains("Free the storage your Actions artifacts take", card);
+        Assert.Contains("All 5 GB of the Actions and Packages storage is Actions artifacts", card);
+        Assert.Contains("Delete the artifacts you no longer need", card);
+        Assert.Contains("Cannot be undone", card);
+        // Each step links to its resolution further down the page, where its commands are filled in.
+        Assert.Contains("href=\"#f1-r3\"", card);
+        Assert.Contains("id=\"f1-r3\"", html);
+        Assert.Contains("href=\"/method/usage#recommendation-recommend.shared-storage-artifacts\"", card);
+        // The checks: one row each, icon, label with its band in words, value; no label drawn over its value.
+        Assert.DoesNotContain("plain-list factors", card);
+        Assert.Contains("<span class=\"ic t-bad\" aria-hidden=\"true\">!</span>", card);
+        Assert.Contains("under 80% of the included amount", card);
+        Assert.DoesNotContain("otherwise", card);
+        Assert.Contains("From the packages: evidence that never moves the status", text);
+    }
+
+    [Fact]
     public async Task The_versions_line_counts_private_packages_only_and_says_so_or_says_nothing()
     {
         // An open-source account: only public ghcr images, full of untagged and old versions.
@@ -193,6 +225,10 @@ public sealed class UsagePageTests : IAsyncLifetime
         Assert.Contains("How usage findings are drawn", html);
         Assert.Contains("id=\"problem-packages.storage.excessive\"", html);
         Assert.Contains("id=\"res-artifacts.delete-existing\"", html);
+        Assert.Contains("id=\"recommendations\"", html);
+        Assert.Contains("id=\"recommendation-recommend.shared-storage-artifacts\"", html);
+        Assert.Contains("href=\"#recommendation-recommend.shared-storage-packages\"", html);      // from the problem's card
+        Assert.Contains("only when this month already counts more than the plan includes", html);
         Assert.Contains("href=\"/method/usage-lexicon.json\"", html);
         Assert.Contains("<mark class=\"fill\"", html);
         Assert.Contains("Destructive", html);

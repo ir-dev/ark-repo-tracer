@@ -79,7 +79,7 @@
         }
         <p class="small" style="margin-top:10px"><a href="@record" download>Download this as a record</a> <span class="muted">· JSON: the facts, the findings and the commands, filled in. Built when you ask; this host keeps no copy.</span></p>
     </div>
-    <partial name="~/Views/Usage/_PlanHealth.cshtml" model="r.Health" />
+    <partial name="~/Views/Usage/_PlanHealth.cshtml" model="PlanHealthView.Of(r.Health, findings)" />
 
     @* When GitHub did not name the plan (no access, or a token that cannot read it), the visitor may say which it is,
        so that every allowance and limit still shows. What GitHub says always wins over a pick. *@

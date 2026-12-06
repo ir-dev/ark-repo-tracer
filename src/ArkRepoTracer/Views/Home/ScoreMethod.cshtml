@@ -148,7 +148,7 @@
 
     <div class="card" style="margin-top:18px" id="plan-health">
         <div class="card-head"><div><h2>Plan health</h2><p><b>@PlanHealthRuleBook.Note</b> Its rules live apart from the ARK score's, where the scorer cannot reach them.</p></div></div>
-        <p class="small" style="margin:8px 0 12px">What a look says beyond the status (the problems the facts point at, their causes, and every resolution with its commands) comes from the GitHub usage lexicon: <a href="~/method/usage">How usage findings are drawn</a>.</p>
+        <p class="small" style="margin:8px 0 12px">What a look says beyond the status (what to do first about a meter that is over or close, the problems the facts point at, their causes, and every resolution with its commands) comes from the GitHub usage lexicon: <a href="~/method/usage">How usage findings are drawn</a>.</p>
         <div class="table-wrap">
             <table class="rules">
                 <thead><tr><th>Rule</th><th>Reads, and when it applies</th><th>Bands, in order</th></tr></thead>
@@ -156,7 +156,7 @@
                     @foreach (var x in PlanHealthRuleBook.Rules)
                     {
                         <tr id="rule-@x.Id">
-                            <td><b>@x.Label</b><code>@x.Id</code><small>@(x.IsCheck ? "moves the status" : "evidence: never moves the status")</small></td>
+                            <td><b>@x.Label</b><code>@x.Id</code><small>@(x.IsCheck ? "moves the status" : "evidence: never moves the status")</small>@if (x.Problem is { } problem) {<small><a href="~/method/usage#problem-@problem">What to do about it</a></small>}</td>
                             <td>@x.Measures<small>Applies: @x.Applies.</small></td>
                             <td><ul class="plain-list small" style="padding-left:16px">@foreach (var b in x.Bands) {<li>@b.Describe(x.Unit): <b>@b.Status</b></li>}</ul></td>
                         </tr>

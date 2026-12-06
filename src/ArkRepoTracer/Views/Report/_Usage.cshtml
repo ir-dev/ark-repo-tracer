@@ -52,6 +52,8 @@
         {
             var tone = UsageIcons.Css(u.VerdictTone);
             var until = Model.UsageUntil ?? s!.At + UsageLooks.Keep;
+            // The look's own page, where Plan health's steps find their resolutions with the commands filled in.
+            var lookPage = Url.Content("~/usage/" + s!.Id);
             <div class="note plain">
                 <div>
                     <p><b>Visible only to you until @until.UtcDateTime.ToString("HH:mm", inv) UTC.</b> Not part of this report or its score: anyone else opening this address sees none of it, and it is left out of print and the downloads.</p>
@@ -67,7 +69,7 @@
                     <p class="verdict">@u.Verdict</p>
                 </div>
             </div>
-            <partial name="~/Views/Usage/_PlanHealth.cshtml" model="u.Health" />
+            <partial name="~/Views/Usage/_PlanHealth.cshtml" model="PlanHealthView.Of(u.Health, findings, lookPage)" />
 
             <h3 style="margin-top:18px">This month, against the plan</h3>
             <div class="grid g3 gauges" style="margin-top:10px">

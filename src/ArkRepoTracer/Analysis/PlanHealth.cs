@@ -70,7 +70,9 @@ public sealed record PlanBand(BandTest Test, double At, string Status, string? W
 
 /// <summary>One rule of Plan health. A different type from <see cref="ScoreRule"/>, so the ARK scorer cannot take one by mistake.</summary>
 /// <param name="IsCheck">A check moves the status; a note is evidence and a resolution hint, and never does.</param>
-public sealed record PlanRule(string Id, string Label, string Measures, string Applies, string Unit, IReadOnlyList<PlanBand> Bands, bool IsCheck = true)
+/// <param name="Problem">The usage lexicon's problem for this meter: where a page finds what to do when the rule says
+/// over or worth watching. Only an id: Plan health itself never reads the lexicon.</param>
+public sealed record PlanRule(string Id, string Label, string Measures, string Applies, string Unit, IReadOnlyList<PlanBand> Bands, bool IsCheck = true, string? Problem = null)
 {
     public PlanBand? Pick(double value) => Bands.FirstOrDefault(b => b.Matches(value));
 }
@@ -96,62 +98,67 @@ public static class PlanHealthRuleBook
     [
         new(BandTest.AtLeast, OverFrom * 100, "over", "100% of the included amount or more"),
         new(BandTest.AtLeast, CloseFrom * 100, "watch", "80% or more"),
-        new(BandTest.Otherwise, 0, "on-track"),
+        new(BandTest.Otherwise, 0, "on-track", "under 80% of the included amount"),
     ];
 
-    private static PlanRule Pace(string id, string label, string what) => new(id, label + ": pace",
+    private static PlanRule Pace(string id, string label, string what, string problem) => new(id, label + ": pace",
         $"{what} used so far against the share of the month gone. Ahead of the month's pace by more than {PaceMargin:0%} means it runs out before the month ends.",
         $"only when more than {PaceFromUsed:0%} and under {CloseFrom:0%} is used, and more than {PaceFromMonthGone:0%} of the month has gone", "× the pace",
-        [new(BandTest.Above, 1 + PaceMargin, "watch", $"ahead of the month's pace by more than {PaceMargin:0%}"), new(BandTest.Otherwise, 0, "on-track")]);
+        [new(BandTest.Above, 1 + PaceMargin, "watch", $"ahead of the month's pace by more than {PaceMargin:0%}"), new(BandTest.Otherwise, 0, "on-track", "keeping to the month's pace")], Problem: problem);
 
     private const string WhenPlanKnown = "only when the plan, and so what it includes, is known";
 
     public static readonly PlanRule Billed = new("plan.billed", "Billed this month",
         "The net amount GitHub has billed so far this month, after what the plan includes.", "always", " USD",
-        [new(BandTest.Above, 0, "over", "anything billed"), new(BandTest.Otherwise, 0, "on-track", "nothing")]);
+        [new(BandTest.Above, 0, "over", "anything billed"), new(BandTest.Otherwise, 0, "on-track", "nothing billed")], Problem: "billing.overage");
 
     public static readonly PlanRule SharedStorage = new("plan.shared-storage", "Actions and Packages storage",
-        "Storage shared by Actions artifacts and GitHub Packages, as the average stored so far this month, against what the plan includes.", WhenPlanKnown, "%", Level());
+        "Storage shared by Actions artifacts and GitHub Packages, as the average stored so far this month, against what the plan includes.", WhenPlanKnown, "%", Level(),
+        Problem: "storage.shared.over-plan");
 
     public static readonly PlanRule PackagesStorage = new("plan.packages-storage", "Packages storage",
-        "The Packages part of the shared storage, against what the plan includes for Actions and Packages together. Packages alone at or past the allowance leave artifacts no room.", WhenPlanKnown, "%", Level());
+        "The Packages part of the shared storage, against what the plan includes for Actions and Packages together. Packages alone at or past the allowance leave artifacts no room.", WhenPlanKnown, "%", Level(),
+        Problem: "storage.shared.over-plan");
 
     public static readonly PlanRule Compute = new("plan.compute", "Actions compute",
         "Actions minutes on GitHub-hosted runners this month, priced per runner, against the amount the plan includes. GitHub counts free public-repository minutes in the same total, so past it means worth watching, not over: the bill rule says whether anything was charged.",
         WhenPlanKnown, "%",
-        [new(BandTest.AtLeast, OverFrom * 100, "watch", "100% or more (nothing billed by this alone)"), new(BandTest.AtLeast, CloseFrom * 100, "watch", "80% or more"), new(BandTest.Otherwise, 0, "on-track")]);
+        [new(BandTest.AtLeast, OverFrom * 100, "watch", "100% or more (nothing billed by this alone)"), new(BandTest.AtLeast, CloseFrom * 100, "watch", "80% or more"), new(BandTest.Otherwise, 0, "on-track", "under 80% of the included amount")],
+        Problem: "actions.compute.ahead-of-pace");
 
-    public static readonly PlanRule ComputePace = Pace("plan.compute-pace", "Actions compute", "Actions compute");
+    public static readonly PlanRule ComputePace = Pace("plan.compute-pace", "Actions compute", "Actions compute", "actions.compute.ahead-of-pace");
 
     public static readonly PlanRule LfsStorage = new("plan.lfs-storage", "Git LFS storage",
-        "Git LFS storage, as the average stored so far this month, against what the plan includes.", WhenPlanKnown, "%", Level());
+        "Git LFS storage, as the average stored so far this month, against what the plan includes.", WhenPlanKnown, "%", Level(),
+        Problem: "lfs.storage.over-plan");
 
     public static readonly PlanRule LfsBandwidth = new("plan.lfs-bandwidth", "Git LFS bandwidth",
-        "Git LFS downloads this month against what the plan includes.", WhenPlanKnown, "%", Level());
+        "Git LFS downloads this month against what the plan includes.", WhenPlanKnown, "%", Level(), Problem: "lfs.storage.over-plan");
 
-    public static readonly PlanRule LfsBandwidthPace = Pace("plan.lfs-bandwidth-pace", "Git LFS bandwidth", "Git LFS bandwidth");
+    public static readonly PlanRule LfsBandwidthPace = Pace("plan.lfs-bandwidth-pace", "Git LFS bandwidth", "Git LFS bandwidth", "lfs.storage.over-plan");
 
     public static readonly PlanRule PackagesTransfer = new("plan.packages-transfer", "Packages data transfer",
-        "Downloads of private packages this month against what the plan includes. Public packages are free.", WhenPlanKnown, "%", Level());
+        "Downloads of private packages this month against what the plan includes. Public packages are free.", WhenPlanKnown, "%", Level(),
+        Problem: "packages.transfer.over-plan");
 
-    public static readonly PlanRule PackagesTransferPace = Pace("plan.packages-transfer-pace", "Packages data transfer", "Packages data transfer");
+    public static readonly PlanRule PackagesTransferPace = Pace("plan.packages-transfer-pace", "Packages data transfer", "Packages data transfer", "packages.transfer.over-plan");
 
     // Evidence and resolution hints: shown beside the status, never moving it.
 
     public static readonly PlanRule PrivatePackages = new("plan.private-packages", "Private packages",
-        "Private packages and their versions.", "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note")], IsCheck: false);
+        "Private packages and their versions.", "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note", "shown as found")], IsCheck: false);
 
     public static readonly PlanRule UntaggedVersions = new("plan.untagged-versions", "Untagged container versions",
         "Versions of private container images that carry no tag, among the versions read. Every push of a multi-platform image leaves some; many is evidence that nothing cleans them up.",
-        "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note")], IsCheck: false);
+        "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note", "shown as found")], IsCheck: false);
 
     public static readonly PlanRule OldVersions = new("plan.old-versions", $"Package versions older than {OldVersionDays} days",
         $"Private package versions older than {OldVersionDays} days, among the versions read. Kept in large numbers, they are evidence of no retention policy.",
-        "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note")], IsCheck: false);
+        "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note", "shown as found")], IsCheck: false);
 
     public static readonly PlanRule PrivateLinkedToPublic = new("plan.private-linked-to-public", "Private packages of public repositories",
         "Private packages linked to a public repository. Made public, they would be free to store and to download: a cheap fix.",
-        "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note")], IsCheck: false);
+        "only when packages could be read", "", [new(BandTest.Otherwise, 0, "note", "shown as found")], IsCheck: false);
 
     public static readonly IReadOnlyList<PlanRule> Rules =
     [
@@ -163,7 +170,7 @@ public static class PlanHealthRuleBook
     {
         Note,
         Statuses = new[] { "on-track", "watch", "over" },
-        Rules = Rules.Select(r => new { r.Id, r.Label, r.Measures, r.Applies, r.Unit, r.IsCheck, Bands = r.Bands.Select(b => new { b.Test, b.At, b.Status, Reads = b.Describe(r.Unit) }) }).ToList(),
+        Rules = Rules.Select(r => new { r.Id, r.Label, r.Measures, r.Applies, r.Unit, r.IsCheck, LexiconProblem = r.Problem, Bands = r.Bands.Select(b => new { b.Test, b.At, b.Status, Reads = b.Describe(r.Unit) }) }).ToList(),
     };
 }
 

@@ -117,6 +117,16 @@ public static class UsageRecord
                     }),
                 }),
             }),
+            PlanAdvice = findings.Advice.Select(x => new
+            {
+                x.Entry.Id,
+                PlanHealthRule = x.Rule,
+                Tone = x.Tone == "bad" ? "over" : "watch",
+                x.Entry.Title,
+                x.Facts,
+                Steps = x.Steps.Select(st => new { st.Step.Do, st.Step.How, Resolution = st.Resolution.Id, When = st.Step.When }),
+                x.Entry.Expect,
+            }),
             FindingsUnavailable = findings.Unavailable,
             NotRead = new
             {

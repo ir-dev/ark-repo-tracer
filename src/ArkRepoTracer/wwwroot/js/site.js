@@ -579,9 +579,11 @@
     });
   });
 
-  // A link to one recommendation (#rec-key) opens it.
+  // A link to something folded away (a recommendation, #rec-key, or a finding's resolution, #f1-r2) opens it.
   var openTarget = function () {
-    var target = location.hash.indexOf("#rec-") === 0 ? document.getElementById(location.hash.slice(1)) : null;
+    var id = location.hash.slice(1);
+    var target = null;
+    try { target = id ? document.getElementById(decodeURIComponent(id)) : null; } catch (e) { target = null; }
     if (target && target.tagName === "DETAILS") target.open = true;
   };
   window.addEventListener("hashchange", openTarget);

@@ -1,8 +1,8 @@
 {
   "name": "ARK GitHub usage lexicon",
-  "version": 1,
+  "version": 2,
   "checked": "2026-12-06",
-  "about": "This file is the knowledge base the ARK repo tracer web app ships to explain GitHub usage problems: the shared storage meter (Actions artifacts plus private Packages), package storage, artifacts, Actions cache, Actions compute, Packages data transfer, Git LFS, repository size and overage. The app reads it at runtime. It matches what it measures read-only (billing usage rows, the package inventory, live artifact sizes) against each problem's signals, then shows the likely causes and the ranked resolutions with their impact, effort, risk, reversibility and the access each one needs. It always starts by telling which half of the shared meter is to blame, because a 'package storage' warning can be entirely artifacts. Every figure comes from research checked on 2026-12-06; where the sources disagree or are silent, a caveat says so. Commands use the placeholders below, which the app fills in before showing them, and never contain a token or an account name. The app never deletes, publishes or changes anything itself, and it never sends a token to a package registry: destructive commands are shown for the account owner to review and run, marked DESTRUCTIVE, with dry runs first wherever the tool offers one, and registry size reads are marked owner-run only.",
+  "about": "This file is the knowledge base the ARK repo tracer web app ships to explain GitHub usage problems: the shared storage meter (Actions artifacts plus private Packages), package storage, artifacts, Actions cache, Actions compute, Packages data transfer, Git LFS, repository size and overage. The app reads it at runtime. It matches what it measures read-only (billing usage rows, the package inventory, live artifact sizes) against each problem's signals, then shows the likely causes and the ranked resolutions with their impact, effort, risk, reversibility and the access each one needs. For a meter that is over, or close to it, a recommendation says in plain words which few resolutions to do first, in order, and what to expect after. It always starts by telling which half of the shared meter is to blame, because a 'package storage' warning can be entirely artifacts. Every figure comes from research checked on 2026-12-06; where the sources disagree or are silent, a caveat says so. Commands use the placeholders below, which the app fills in before showing them, and never contain a token or an account name. The app never deletes, publishes or changes anything itself, and it never sends a token to a package registry: destructive commands are shown for the account owner to review and run, marked DESTRUCTIVE, with dry runs first wherever the tool offers one, and registry size reads are marked owner-run only.",
   "placeholders": {
     "{owner}": "account or organization login",
     "{owner_api}": "users/{owner} or orgs/{owner}",
@@ -4975,6 +4975,122 @@
         "gh-billing-lfs",
         "gh-delete-repo",
         "git-filter-repo"
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "id": "recommend.shared-storage-artifacts",
+      "problem": "storage.shared.over-plan",
+      "for": "artifacts",
+      "title": "Free the storage your Actions artifacts take",
+      "why": "Artifacts are the files a workflow saves with `actions/upload-artifact`: builds, test reports, logs. In private repositories they draw on the same storage allowance as private packages. An upload step that sets no `retention-days` keeps each file for 90 days, so a workflow that uploads on every push fills the allowance fast, and files from workflows you have since changed stay until they expire. Artifacts of public repositories are treated as free.",
+      "steps": [
+        {
+          "do": "Delete the artifacts you no longer need",
+          "how": "This is the only way to free storage already used: a shorter retention applies to new uploads only. In each private repository open Actions, open a run, and remove its files under Artifacts with the bin icon, largest and oldest first. To clear many at once, the commands list what they would delete before anything is deleted. Deleted artifacts cannot be restored.",
+          "resolution": "artifacts.delete-existing",
+          "when": "always"
+        },
+        {
+          "do": "Keep new artifacts for days, not 90",
+          "how": "In each private repository open Settings, then Actions, then General, and lower the artifact and log retention to 7 days, or whatever suits you. Every upload that sets no `retention-days` of its own follows it. It also shortens how long logs, checks and workflow runs are kept.",
+          "resolution": "artifacts.repo-default-retention",
+          "when": "always"
+        },
+        {
+          "do": "Give each upload step a short retention",
+          "how": "In the workflow files, add `retention-days: 7` (or fewer) to every `actions/upload-artifact` step, and `retention-days: 1` to files that only pass from one job to the next. Keep longer retention for release builds only.",
+          "resolution": "artifacts.set-retention-days",
+          "when": "always"
+        },
+        {
+          "do": "Stop uploading on every pull request",
+          "how": "Most routine artifacts are never downloaded. Add `if: github.event_name != 'pull_request'` to the upload step, or upload only for version tags and manual runs. The build and the tests still run; only the upload is skipped.",
+          "resolution": "artifacts.skip-on-pull-request",
+          "when": "always"
+        },
+        {
+          "do": "Need uploads to work today? Add a payment method and a small budget",
+          "how": "This month is already past the allowance, and deleting does not take back hours already counted, so cleaning up cannot clear it before the month ends. On GitHub's billing page add a payment method, then under Budgets and alerts a SKU-level budget on Actions storage of 1 to 5 USD with 'Stop usage when budget limit is reached' ticked. Extra storage costs 0.25 USD per GB-month, so a few dollars cover several GB.",
+          "resolution": "billing.add-capped-budget",
+          "when": "month-over"
+        },
+        {
+          "do": "Or let the month run out",
+          "how": "If nothing urgent is blocked, leave it: the count starts again on the 1st. With the steps above done, next month starts inside the allowance.",
+          "resolution": "billing.wait-for-reset",
+          "when": "month-over"
+        }
+      ],
+      "expect": "The figure is this month's average, counted hour by hour: a deletion stops it rising but does not take back the hours already counted. GitHub recalculates usage 6 to 12 hours after a change (some people report days), and the count starts again on the 1st of each month.",
+      "sources": [
+        "gh-billing-actions",
+        "gh-remove-artifacts",
+        "gh-repo-actions-settings",
+        "action-upload-artifact",
+        "gh-budgets-howto",
+        "community-201847"
+      ]
+    },
+    {
+      "id": "recommend.shared-storage-packages",
+      "problem": "storage.shared.over-plan",
+      "for": "packages",
+      "title": "Free the storage your private packages take",
+      "why": "Every version of a private npm, NuGet, Maven/Gradle or RubyGems package counts against the storage until it is deleted, and nothing deletes old versions on its own. A workflow that publishes on every push adds a version each time. Public packages are free, and so are container images on ghcr.io today.",
+      "steps": [
+        {
+          "do": "Find the package that holds the most",
+          "how": "GitHub gives no size for a package, so go by its versions: on your Packages tab, or the organization's, look at the private packages with the most versions, the most untagged versions and the oldest ones. The busiest one in the repository that holds the most storage is almost always it.",
+          "resolution": "packages.find-the-culprit",
+          "when": "always"
+        },
+        {
+          "do": "Make public the packages whose code is already public",
+          "how": "A public package costs nothing to store or download. Check it holds no secrets, then open the package: Package settings, Danger Zone, Change visibility, Public. This cannot be undone: a public package cannot be made private again.",
+          "resolution": "packages.make-public",
+          "when": "public-repo-packages"
+        },
+        {
+          "do": "Delete old versions nobody uses",
+          "how": "Open the package, click 'View and manage all versions', and delete CI pre-releases (such as 1.2.3-ci.456) and versions a stable release has replaced. A build pinned to a deleted version will fail. Deleted versions can be restored within 30 days.",
+          "resolution": "packages.delete-old-versions-ui",
+          "when": "always"
+        },
+        {
+          "do": "Keep only the newest versions from now on",
+          "how": "Add a weekly workflow with `actions/delete-package-versions` that keeps the newest few versions and drops old pre-releases. It deletes on its first run, so preview what it would delete first, as the details show.",
+          "resolution": "packages.retention-workflow",
+          "when": "always"
+        },
+        {
+          "do": "Publish only on releases",
+          "how": "Change the publishing workflow to run when a release is published or a version tag is pushed, not on every push. Pull request builds can go to short-lived artifacts instead.",
+          "resolution": "packages.publish-on-release-only",
+          "when": "always"
+        },
+        {
+          "do": "Need publishing to work today? Add a payment method and a small budget",
+          "how": "This month is already past the allowance, and deleting does not take back hours already counted, so cleaning up cannot clear it before the month ends. On GitHub's billing page add a payment method, then under Budgets and alerts a budget on Packages of 1 to 5 USD with 'Stop usage when budget limit is reached' ticked. Extra storage costs 0.25 USD per GB-month, so a few dollars cover several GB.",
+          "resolution": "billing.add-capped-budget",
+          "when": "month-over"
+        },
+        {
+          "do": "Or let the month run out",
+          "how": "If nothing urgent is blocked, leave it: the count starts again on the 1st. With the steps above done, next month starts inside the allowance.",
+          "resolution": "billing.wait-for-reset",
+          "when": "month-over"
+        }
+      ],
+      "expect": "The figure is this month's average, counted hour by hour: a deletion stops it rising but does not take back the hours already counted. GitHub recalculates usage 6 to 12 hours after a change (some people report days), and the count starts again on the 1st of each month.",
+      "sources": [
+        "gh-billing-packages",
+        "gh-packages-visibility",
+        "gh-packages-delete-restore",
+        "action-delete-package-versions",
+        "gh-packages-actions",
+        "gh-budgets-howto"
       ]
     }
   ]

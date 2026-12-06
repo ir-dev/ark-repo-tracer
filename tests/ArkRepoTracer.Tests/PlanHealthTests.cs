@@ -175,4 +175,14 @@ public class PlanHealthTests
         Assert.All(PlanHealthRuleBook.Rules, r => Assert.All(r.Bands, b => Assert.Contains(b.Status, new[] { "on-track", "watch", "over", "note" })));
         Assert.All(PlanHealthRuleBook.Rules.Where(r => !r.IsCheck), r => Assert.All(r.Bands, b => Assert.Equal("note", b.Status)));
     }
+
+    [Fact]
+    public void Every_band_reads_in_plain_words_never_as_otherwise()
+    {
+        Assert.All(PlanHealthRuleBook.Rules, r => Assert.All(r.Bands, b => Assert.DoesNotContain("otherwise", b.Describe(r.Unit))));
+        var card = PlanHealth.Score(Comfortable);
+        Assert.Equal("under 80% of the included amount", Factor(card, PlanHealthRuleBook.SharedStorage).Band);
+        Assert.Equal("nothing billed", Factor(card, PlanHealthRuleBook.Billed).Band);
+        Assert.Equal("keeping to the month's pace", Factor(card, PlanHealthRuleBook.ComputePace).Band);
+    }
 }

@@ -1,5 +1,8 @@
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Html;
 
 namespace ArkRepoTracer.Services;
 
@@ -86,6 +89,38 @@ public sealed class LexiconResolution
     public IReadOnlyList<string> Sources { get; init; } = [];
 }
 
+/// <summary>One step of a recommendation: what to do and how, in plain words, and the resolution that has the rest.</summary>
+public sealed class LexiconStep
+{
+    /// <summary>What to do, as a short instruction.</summary>
+    public string Do { get; init; } = "";
+    /// <summary>How, in plain words: where to click first, and what to know before doing it.</summary>
+    public string How { get; init; } = "";
+    /// <summary>The resolution with the full steps, commands and caveats.</summary>
+    public string Resolution { get; init; } = "";
+    /// <summary>When the step applies: a key of <see cref="UsageLexicon.StepWhen"/>.</summary>
+    public string When { get; init; } = "";
+}
+
+/// <summary>
+/// What to do first about one problem, in plain words: the few resolutions that matter most, in order, with what to
+/// expect after. Picked by which half of a shared meter is larger (<see cref="For"/>).
+/// </summary>
+public sealed class LexiconRecommendation
+{
+    public string Id { get; init; } = "";
+    public string Problem { get; init; } = "";
+    /// <summary>A key of <see cref="UsageLexicon.RecommendationFor"/>.</summary>
+    public string For { get; init; } = "";
+    public string Title { get; init; } = "";
+    /// <summary>Why it happens, in plain words.</summary>
+    public string Why { get; init; } = "";
+    public IReadOnlyList<LexiconStep> Steps { get; init; } = [];
+    /// <summary>What happens after, and how long it takes.</summary>
+    public string Expect { get; init; } = "";
+    public IReadOnlyList<string> Sources { get; init; } = [];
+}
+
 public sealed class LexiconDocument
 {
     public string Name { get; init; } = "";
@@ -98,11 +133,13 @@ public sealed class LexiconDocument
     public IReadOnlyList<LexiconTerm> Terms { get; init; } = [];
     public IReadOnlyList<LexiconProblem> Problems { get; init; } = [];
     public IReadOnlyList<LexiconResolution> Resolutions { get; init; } = [];
+    public IReadOnlyList<LexiconRecommendation> Recommendations { get; init; } = [];
 }
 
 /// <summary>
 /// The GitHub usage lexicon the app ships (Lexicon/github-usage-lexicon.json, embedded in the assembly): problems,
-/// how to recognise them, their causes, and every resolution with its commands. It is generic knowledge about GitHub,
+/// how to recognise them, their causes, every resolution with its commands, and for some problems a recommendation in
+/// plain words (the few resolutions to do first, in order, and what to expect). It is generic knowledge about GitHub,
 /// with no account in it, read once when the app starts and checked for integrity: unique ids, every reference
 /// resolving, every placeholder a command uses declared. A file that fails the check logs one warning and the findings
 /// are left out; the app runs on regardless.
@@ -134,6 +171,44 @@ public sealed partial class UsageLexicon
     public IReadOnlyDictionary<string, LexiconResolution> Resolutions { get; } = new Dictionary<string, LexiconResolution>();
     public IReadOnlyDictionary<string, LexiconSource> Sources { get; } = new Dictionary<string, LexiconSource>();
 
+    /// <summary>The recommendations of each problem, in the file's order.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<LexiconRecommendation>> Recommendations { get; } = new Dictionary<string, IReadOnlyList<LexiconRecommendation>>();
+
+    /// <summary>The recommendations for a problem, in the file's order; none when it has none.</summary>
+    public IReadOnlyList<LexiconRecommendation> RecommendationsFor(string problem) => Recommendations.TryGetValue(problem, out var list) ? list : [];
+
+    /// <summary>Which recommendation of a problem applies, by which half of the shared storage meter is larger, in words.</summary>
+    public static readonly IReadOnlyDictionary<string, string> RecommendationFor = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["any"] = "whatever the cause",
+        ["artifacts"] = "when Actions artifacts are the larger half of the storage",
+        ["packages"] = "when private packages are the larger half of the storage",
+    };
+
+    /// <summary>When a step of a recommendation applies, in words. The app tells each from what a look measured.</summary>
+    public static readonly IReadOnlyDictionary<string, string> StepWhen = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["always"] = "always",
+        ["month-over"] = "only when this month already counts more than the plan includes for the whole month",
+        ["public-repo-packages"] = "only when a private package belongs to a public repository",
+    };
+
+    /// <summary>
+    /// A recommendation's text as HTML: encoded, with what it writes between backticks (a setting to type, a line to
+    /// paste) shown as code. The integrity check makes sure the backticks pair up.
+    /// </summary>
+    public static IHtmlContent Inline(string text)
+    {
+        var parts = text.Split('`');
+        var html = new StringBuilder();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var encoded = HtmlEncoder.Default.Encode(parts[i]);
+            html.Append(i % 2 == 1 ? $"<code>{encoded}</code>" : encoded);
+        }
+        return new HtmlString(html.ToString());
+    }
+
     public UsageLexicon(ILogger<UsageLexicon> log) : this(ReadEmbedded(), log) { }
 
     /// <summary>A lexicon from given bytes: for the tests, which check a broken file is caught and never stops anything.</summary>
@@ -159,6 +234,8 @@ public sealed partial class UsageLexicon
             Problems = doc.Problems.Where(p => p.Id.Length > 0).GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First());
             Resolutions = doc.Resolutions.Where(r => r.Id.Length > 0).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
             Sources = doc.Sources.Where(s => s.Id.Length > 0).GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First());
+            Recommendations = doc.Recommendations.Where(r => r.Problem.Length > 0).GroupBy(r => r.Problem)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<LexiconRecommendation>)g.ToList());
         }
         if (errors.Count > 0)
             log.LogWarning("The usage lexicon failed its integrity check ({Count} problems, the first: {First}). Findings are left out until it is fixed.",
@@ -183,7 +260,9 @@ public sealed partial class UsageLexicon
     private static readonly string[] CauseKeys = ["id", "title", "detail", "signal"];
     private static readonly string[] ResolutionKeys = ["id", "title", "summary", "fixes", "applies_to", "impact", "effort", "risk", "reversible", "needs", "when", "steps", "commands", "caveats", "sources"];
     private static readonly string[] CommandKeys = ["label", "shell", "code"];
-    private static readonly string[] RootKeys = ["name", "version", "checked", "about", "placeholders", "sources", "terms", "problems", "resolutions"];
+    private static readonly string[] RecommendationKeys = ["id", "problem", "for", "title", "why", "steps", "expect", "sources"];
+    private static readonly string[] StepKeys = ["do", "how", "resolution", "when"];
+    private static readonly string[] RootKeys = ["name", "version", "checked", "about", "placeholders", "sources", "terms", "problems", "resolutions", "recommendations"];
 
     public static readonly IReadOnlySet<string> Areas = new HashSet<string> { "packages", "actions", "lfs", "repository", "billing" };
     public static readonly IReadOnlySet<string> SignalNeeds = new HashSet<string> { "none", "read:packages", "user", "plan:read", "repo" };
@@ -283,6 +362,11 @@ public sealed partial class UsageLexicon
             Keys(r, ResolutionKeys, "resolution");
             foreach (var c in Items(r, "commands")) Keys(c, CommandKeys, $"{Id(r)} command");
         }
+        foreach (var r in Items(root, "recommendations"))
+        {
+            Keys(r, RecommendationKeys, "recommendation");
+            foreach (var s in Items(r, "steps")) Keys(s, StepKeys, $"{Id(r)} step");
+        }
     }
 
     private static void References(LexiconDocument lex, List<string> errors)
@@ -293,8 +377,9 @@ public sealed partial class UsageLexicon
         var resolutionIds = lex.Resolutions.Select(r => r.Id).ToList();
         var signalIds = lex.Problems.SelectMany(p => p.Signals).Select(s => s.Id).ToList();
         var causeIds = lex.Problems.SelectMany(p => p.Causes).Select(c => c.Id).ToList();
+        var recommendationIds = lex.Recommendations.Select(r => r.Id).ToList();
 
-        var all = sourceIds.Concat(termIds).Concat(problemIds).Concat(resolutionIds).Concat(signalIds).Concat(causeIds).ToList();
+        var all = sourceIds.Concat(termIds).Concat(problemIds).Concat(resolutionIds).Concat(signalIds).Concat(causeIds).Concat(recommendationIds).ToList();
         var dupes = all.GroupBy(i => i, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).Order(StringComparer.Ordinal).ToList();
         if (dupes.Count > 0) errors.Add($"duplicate ids: {string.Join(", ", dupes)}");
         if (lex.Sources.Select(s => s.Url).Distinct(StringComparer.Ordinal).Count() != lex.Sources.Count) errors.Add("duplicate source urls");
@@ -303,7 +388,7 @@ public sealed partial class UsageLexicon
             errors.Add($"source {s.Id}: not an https address");
 
         foreach (var id in sourceIds.Concat(termIds).Concat(signalIds).Concat(causeIds).Where(i => !Kebab().IsMatch(i))) errors.Add($"not kebab: {id}");
-        foreach (var id in problemIds.Concat(resolutionIds).Where(i => !Dotted().IsMatch(i))) errors.Add($"not dotted: {id}");
+        foreach (var id in problemIds.Concat(resolutionIds).Concat(recommendationIds).Where(i => !Dotted().IsMatch(i))) errors.Add($"not dotted: {id}");
 
         var sources = sourceIds.ToHashSet(StringComparer.Ordinal);
         var resolutions = resolutionIds.ToHashSet(StringComparer.Ordinal);
@@ -345,6 +430,32 @@ public sealed partial class UsageLexicon
             if (r.Sources.Distinct(StringComparer.Ordinal).Count() != r.Sources.Count) errors.Add($"{r.Id} repeats a source");
             foreach (var s in r.Sources.Where(s => !sources.Contains(s))) errors.Add($"{r.Id} -> unknown source {s}");
         }
+
+        // A recommendation picks a few of the resolutions, in order, for one problem and one half of the meter.
+        foreach (var r in lex.Recommendations)
+        {
+            if (!problems.Contains(r.Problem)) errors.Add($"{r.Id} -> unknown problem {r.Problem}");
+            if (!RecommendationFor.ContainsKey(r.For)) errors.Add($"{r.Id} bad for {r.For}");
+            if (r.Title.Length == 0 || r.Why.Length == 0 || r.Expect.Length == 0) errors.Add($"{r.Id} lacks a title, why or expect");
+            if (r.Steps.Count == 0) errors.Add($"{r.Id} has no steps");
+            if (!r.Steps.Any(s => s.When == "always")) errors.Add($"{r.Id} has no step that always applies");
+            foreach (var s in r.Steps)
+            {
+                if (s.Do.Length == 0 || s.How.Length == 0) errors.Add($"{r.Id} step lacks do or how");
+                if (!resolutions.Contains(s.Resolution)) errors.Add($"{r.Id} step -> unknown resolution {s.Resolution}");
+                if (!StepWhen.ContainsKey(s.When)) errors.Add($"{r.Id} step bad when {s.When}");
+            }
+            if (r.Steps.Select(s => s.Resolution).Distinct(StringComparer.Ordinal).Count() != r.Steps.Count) errors.Add($"{r.Id} repeats a resolution");
+            // Code is marked with backticks (see Inline): an odd number leaves the rest of the text shown as code.
+            foreach (var text in new[] { r.Title, r.Why, r.Expect }.Concat(r.Steps.SelectMany(s => new[] { s.Do, s.How })).Where(t => t.Count(ch => ch == '`') % 2 != 0))
+                errors.Add($"{r.Id}: unpaired backtick in \"{(text.Length > 40 ? text[..40] + "…" : text)}\"");
+            if (r.Sources.Count == 0) errors.Add($"{r.Id} has no sources");
+            if (r.Sources.Distinct(StringComparer.Ordinal).Count() != r.Sources.Count) errors.Add($"{r.Id} repeats a source");
+            foreach (var s in r.Sources.Where(s => !sources.Contains(s))) errors.Add($"{r.Id} -> unknown source {s}");
+        }
+        // One recommendation per problem and half, so the app never has two to choose between.
+        foreach (var g in lex.Recommendations.GroupBy(r => (r.Problem, r.For)).Where(g => g.Count() > 1))
+            errors.Add($"more than one recommendation for {g.Key.Problem} ({g.Key.For})");
     }
 
     private static void Commands(LexiconDocument lex, List<string> errors)
@@ -374,7 +485,7 @@ public sealed partial class UsageLexicon
     /// <summary>Wherever the text names a problem or a resolution by its id, that id exists.</summary>
     private static void TextReferences(JsonElement root, LexiconDocument lex, List<string> errors)
     {
-        var known = lex.Problems.Select(p => p.Id).Concat(lex.Resolutions.Select(r => r.Id)).ToHashSet(StringComparer.Ordinal);
+        var known = lex.Problems.Select(p => p.Id).Concat(lex.Resolutions.Select(r => r.Id)).Concat(lex.Recommendations.Select(r => r.Id)).ToHashSet(StringComparer.Ordinal);
         var prefixes = known.Select(i => i.Split('.')[0]).Distinct().Order(StringComparer.Ordinal).Select(Regex.Escape).ToList();
         if (prefixes.Count == 0) return;
         var reference = new Regex(@"\b(?:" + string.Join("|", prefixes) + @")\.[a-z0-9]+(?:[.-][a-z0-9]+)*\b", RegexOptions.CultureInvariant);
@@ -397,7 +508,7 @@ public sealed partial class UsageLexicon
                     break;
             }
         }
-        foreach (var key in new[] { "about", "terms", "problems", "resolutions" })
+        foreach (var key in new[] { "about", "terms", "problems", "resolutions", "recommendations" })
             if (root.TryGetProperty(key, out var part)) Walk(part, "lex." + key);
     }
 }

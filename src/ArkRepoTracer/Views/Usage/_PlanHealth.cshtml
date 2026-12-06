@@ -1,37 +1,108 @@
 @using ArkRepoTracer.Analysis
-@model PlanHealthCard
+@model PlanHealthView
 @* Plan health: where the owner's account stands against its plan this month. A status, never a grade: no letter, no
-   number, nothing a badge could show. Live, for the browser that asked; never stored, never part of the ARK score. *@
+   number, nothing a badge could show. Live, for the browser that asked; never stored, never part of the ARK score.
+   For a meter that is over or close to it, what to do comes first, in plain words: the usage lexicon's recommendation,
+   with what this look shows and the steps that apply to it, each linked to its resolution and commands. Then every
+   check, with the band it fell in, and the package evidence, which never moves the status. *@
 @{
-    var (chip, word) = Model.Status switch
+    var card = Model.Card;
+    var (chip, word) = card.Status switch
     {
         "over" => ("bad", "Over"),
         "watch" => ("warn", "Watch"),
         "on-track" => ("good", "On track"),
         _ => ("", "Not available"),
     };
+    bool IsCheck(ArkRepoTracer.Models.Factor f) => PlanHealthRuleBook.Rules.FirstOrDefault(r => r.Id == f.Rule)?.IsCheck != false;
+    var checks = card.Factors.Where(IsCheck).ToList();
+    var notes = card.Factors.Where(f => !IsCheck(f)).ToList();
+    string Icon(string tone) => tone switch { "good" => "✓", "neutral" => "·", _ => "!" };
+    (string Css, string Text)? Undo(string reversible) => reversible switch
+    {
+        "no" => ("bad", "Cannot be undone"),
+        "30-days" => ("fair", "Can be restored for 30 days"),
+        _ => null,
+    };
 }
-<div class="card plan-health" style="margin-top:12px">
+<div class="card plan-health" id="plan-health" style="margin-top:12px">
     <div class="card-head">
         <h3>Plan health <span class="chip @chip">@word</span></h3>
         <a class="small" href="~/method/score#plan-health">How it is decided</a>
     </div>
-    <p style="margin-top:8px">@Model.Verdict</p>
-    @if (Model.Factors.Count > 0)
+    <p style="margin-top:8px">@card.Verdict</p>
+
+    @for (var i = 0; i < Model.Advice.Count; i++)
     {
-        <ul class="plain-list factors" style="margin-top:10px">
-            @foreach (var f in Model.Factors)
+        var a = Model.Advice[i];
+        var e = a.Entry;
+        var id = $"plan-advice-{i + 1}";
+        <section class="advice @(a.Tone == "bad" ? "bad" : "warn")" id="@id" aria-labelledby="@(id)-title">
+            <h4>What to do</h4>
+            <p class="advice-title" id="@(id)-title">@e.Title</p>
+            @if (a.Facts.Count > 0)
             {
-                <li><span class="chip @(f.Tone switch { "bad" => "bad", "warn" => "warn", "good" => "good", _ => "" })">@f.Label</span> @f.Value @if (f.Band is { Length: > 0 } band) { <span class="muted small">· @band</span> }</li>
+                <ul class="plain-list advice-facts">
+                    @foreach (var fact in a.Facts) { <li>@fact</li> }
+                </ul>
+            }
+            <ol class="advice-steps">
+                @foreach (var s in a.Steps)
+                {
+                    var href = s.Anchor is { } anchor ? Model.FindingsPage + "#" + anchor : Url.Content("~/method/usage#res-" + s.Resolution.Id);
+                    var undo = Undo(s.Resolution.Reversible);
+                    <li>
+                        <div>
+                            <b>@UsageLexicon.Inline(s.Step.Do)</b>
+                            <p>@UsageLexicon.Inline(s.Step.How)</p>
+                            <p class="advice-more">
+                                <a href="@href">@(s.Anchor is null ? "Full steps in the lexicon" : "Full steps and commands")</a>
+                                @if (undo is { } u) { <span class="chip @u.Css">@u.Text</span> }
+                            </p>
+                        </div>
+                    </li>
+                }
+            </ol>
+            <p class="small advice-expect"><b>What to expect.</b> @UsageLexicon.Inline(e.Expect)</p>
+            <details class="more">
+                <summary>Why this happens</summary>
+                <p class="small" style="margin-top:4px;color:var(--ink-2)">@UsageLexicon.Inline(e.Why)</p>
+            </details>
+            <p class="muted small" style="margin-top:8px">From the GitHub usage lexicon (<a href="~/method/usage#recommendation-@e.Id">@e.Id</a>). The app ran nothing and changed nothing on GitHub.</p>
+        </section>
+    }
+
+    @if (card.Factors.Count > 0)
+    {
+        <ul class="factors plan-factors">
+            @foreach (var f in checks)
+            {
+                <li>
+                    <span class="ic t-@f.Tone" aria-hidden="true">@Icon(f.Tone)</span>
+                    <span>@f.Label@if (f.Band is { Length: > 0 } band) {<small class="muted">@band</small>}</span>
+                    <span class="num">@f.Value</span>
+                </li>
+            }
+            @if (notes.Count > 0)
+            {
+                <li class="muted small sub"><span></span><span>From the packages: evidence that never moves the status</span><span></span></li>
+                @foreach (var f in notes)
+                {
+                    <li>
+                        <span class="ic t-neutral" aria-hidden="true">·</span>
+                        <span>@f.Label</span>
+                        <span class="num">@f.Value</span>
+                    </li>
+                }
             }
         </ul>
     }
-    @if (Model.Unmeasured.Count > 0)
+    @if (card.Unmeasured.Count > 0)
     {
         <details style="margin-top:10px">
-            <summary class="small">@Fmt.Count(Model.Unmeasured.Count, "check") not read</summary>
+            <summary class="small">@Fmt.Count(card.Unmeasured.Count, "check") not read</summary>
             <ul class="plain-list small" style="margin-top:6px">
-                @foreach (var u in Model.Unmeasured)
+                @foreach (var u in card.Unmeasured)
                 {
                     <li>@u.Label: <span class="muted">@u.Reason</span></li>
                 }

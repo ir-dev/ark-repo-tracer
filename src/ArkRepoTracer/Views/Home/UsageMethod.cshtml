@@ -25,7 +25,7 @@
     <h1>How usage findings are drawn</h1>
     <p style="margin-top:10px;color:var(--ink-2)">A look at plan and usage measures what GitHub lets the access lent read: the bill, by product and by repository, this repository's artifacts and cache, and the owner's packages and their versions.
         Those figures are held against the problems below. A problem is reported only when a measured figure passes the threshold written beside it; a figure whose facts need access nobody lent is "not read", says what to grant, and is never taken as fine.
-        Each problem lists every resolution, best first, with its commands. On a look, the commands are filled in for the account where each value passes a strict check; here they are as written, with what to fill in marked.
+        Each problem lists every resolution, best first, with its commands, and for some a short recommendation says, in plain words, which few to do first. On a look, the commands are filled in for the account where each value passes a strict check; here they are as written, with what to fill in marked.
         The app runs none of them. None of this is part of the ARK score, and nothing of it is stored.</p>
 
     @if (lex is null)
@@ -51,7 +51,7 @@
             <ol class="plain-list" style="margin-top:8px">
                 @foreach (var p in lex.Problems) { <li><a href="#problem-@p.Id">@p.Title</a> <code>@p.Id</code></li> }
             </ol>
-            <p class="small muted" style="margin-top:12px">Jump to: <a href="#resolutions">every resolution</a> · <a href="#placeholders">what a command leaves to fill in</a> · <a href="#terms">terms</a> · <a href="#sources">sources</a></p>
+            <p class="small muted" style="margin-top:12px">Jump to: <a href="#recommendations">what to do first, in plain words</a> · <a href="#resolutions">every resolution</a> · <a href="#placeholders">what a command leaves to fill in</a> · <a href="#terms">terms</a> · <a href="#sources">sources</a></p>
         </div>
 
         <div class="card" style="margin-top:18px">
@@ -121,12 +121,60 @@
                         <li>@if (Model.Resolutions.TryGetValue(id, out var res)) {<a href="#res-@id">@res.Title</a>} else {<code>@id</code>}</li>
                     }
                 </ol>
+                @foreach (var rec in Model.RecommendationsFor(p.Id))
+                {
+                    <p class="small" style="margin-top:10px"><b>What to do first</b> @UsageLexicon.RecommendationFor.GetValueOrDefault(rec.For, rec.For): <a href="#recommendation-@rec.Id">@rec.Title</a></p>
+                }
                 @if (p.Related.Count > 0)
                 {
                     <p class="small muted" style="margin-top:10px">Related: @foreach (var rel in p.Related) {<a href="#problem-@rel">@rel</a><text> </text>}</p>
                 }
             </div>
         }
+
+        <div class="card" style="margin-top:18px" id="recommendations">
+            <h2>What to do first, in plain words</h2>
+            <p class="small muted" style="margin-top:6px">For a meter that Plan health finds over or close to it, a look shows the recommendation below beside the status: what the look shows, then the steps that apply to it, in order, each linked to its resolution with the commands. A step marked "only when" is left out where the look shows it does not apply. Where both halves of the shared storage are large, both recommendations are shown, the larger half first.</p>
+            @foreach (var rec in lex.Recommendations)
+            {
+                <div class="advice" id="recommendation-@rec.Id" style="border-left-color:var(--accent)">
+                    <h4>@(Model.Problems.TryGetValue(rec.Problem, out var forProblem) ? forProblem.Title : rec.Problem)</h4>
+                    <p class="advice-title">@rec.Title</p>
+                    <p class="small muted"><code>@rec.Id</code> · @UsageLexicon.RecommendationFor.GetValueOrDefault(rec.For, rec.For) · <a href="#problem-@rec.Problem">@rec.Problem</a></p>
+                    <p class="small" style="margin-top:8px;color:var(--ink-2)">@UsageLexicon.Inline(rec.Why)</p>
+                    <ol class="advice-steps">
+                        @foreach (var step in rec.Steps)
+                        {
+                            <li>
+                                <div>
+                                    <b>@UsageLexicon.Inline(step.Do)</b>
+                                    <p>@UsageLexicon.Inline(step.How)</p>
+                                    <p class="advice-more">
+                                        <a href="#res-@step.Resolution">@(Model.Resolutions.TryGetValue(step.Resolution, out var stepRes) ? stepRes.Title : step.Resolution)</a>
+                                        @if (step.When != "always") { <span class="chip">@UsageLexicon.StepWhen.GetValueOrDefault(step.When, step.When)</span> }
+                                    </p>
+                                </div>
+                            </li>
+                        }
+                    </ol>
+                    <p class="small advice-expect"><b>What to expect.</b> @UsageLexicon.Inline(rec.Expect)</p>
+                    <p class="muted small" style="margin-top:8px">Sources:
+                        @for (var i = 0; i < rec.Sources.Count; i++)
+                        {
+                            var sep = i < rec.Sources.Count - 1 ? " · " : "";
+                            if (Model.Sources.TryGetValue(rec.Sources[i], out var src))
+                            {
+                                <a href="@src.Url" target="_blank" rel="noopener noreferrer">@src.Title</a>@sep
+                            }
+                            else
+                            {
+                                <code>@rec.Sources[i]</code>@sep
+                            }
+                        }
+                    </p>
+                </div>
+            }
+        </div>
 
         <div class="card" style="margin-top:18px" id="resolutions">
             <h2>Every resolution</h2>
