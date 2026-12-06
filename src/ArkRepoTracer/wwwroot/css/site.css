@@ -510,11 +510,13 @@ h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; text-transform: upperca
 .grant-for { margin-top: 14px; }
 .grant-for small { display: block; color: var(--muted); }
 .access[data-org="true"] [data-for="user"], .access[data-org="false"] [data-for="org"] { display: none; }
+/* One access reads everything of a GitHub.com repository; any other host is lent its own token. */
+.access[data-github="true"] [data-where="host"], .access:not([data-github="true"]) [data-where="github"] { display: none; }
 .read-guide { margin-top: 22px; }
 .read-guide .gauge-track { align-self: center; }
 .look-form #read:empty { display: none; }
 /* On a look, the form is only the access panel and a status line: with both hidden it takes no room. */
-form.look-form:has(> #access[hidden]):has(> #read:empty) { display: none; }
+form.look-form:has(> #access-panel[hidden]):has(> #read:empty) { display: none; }
 
 table.plans th.yours, table.plans td.yours { background: var(--accent-soft); }
 table.plans th.yours { color: var(--accent); }
@@ -540,7 +542,7 @@ footer.site .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-conte
 /* ---------- print: the report as a document ---------- */
 @media print {
   :root { --bg: #fff; --card: #fff; --shadow: none; }
-  .topbar, .toc, footer.site, .no-print, #tip { display: none !important; }
+  .topbar, .toc, footer.site, .no-print, #tip, #usage { display: none !important; }
   body { font-size: 12px; }
   .card { box-shadow: none; break-inside: avoid; }
   .section { padding-top: 18px; break-before: auto; }

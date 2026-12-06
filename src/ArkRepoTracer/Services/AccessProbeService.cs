@@ -234,7 +234,7 @@ public sealed class AccessProbeService
 
     internal static string Redact(string text, RepoCredential? credential)
     {
-        if (credential is { IsWiped: false } && credential.Secret.Length > 0) text = text.Replace(credential.Secret, "***");
+        if (credential is not null && credential.TryGetSecret(out var secret) && secret.Length > 0) text = text.Replace(secret, "***");
         return text;
     }
 

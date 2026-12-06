@@ -6,20 +6,25 @@ using Microsoft.Extensions.Options;
 
 namespace ArkRepoTracer.Controllers;
 
-/// <summary>The one form: on the home page it leads with a trace, on plan and usage with a look.</summary>
-/// <param name="Purpose">Where the form's first button, and the Enter key, lead.</param>
+/// <summary>The one form, on the home page.</summary>
 /// <param name="Resume">The visitor is just back from approving on GitHub: the page starts what they had asked for.</param>
-public sealed record IntakeModel(Purpose Purpose, ApprovalKind Approval, string? Prefill, bool Resume = false);
-
-/// <summary>The access panel under the form. The script fills it in from the answer to a start; a look opens it filled in.</summary>
-/// <param name="OwnerIsOrg">Plan and usage: which checklist to show, an organization's, a person's, or (null) both.</param>
-public sealed record AccessPanelModel(Purpose Purpose, ApprovalKind Approval, bool Open = false, bool? OwnerIsOrg = null, string? Owner = null,
-    string? Repo = null, string? Title = null, string? Message = null);
+public sealed record IntakeModel(ApprovalKind Approval, string? Prefill, bool Resume = false);
 
 /// <summary>
-/// The common road, up to the fork. A trace (the ARK score) and a look at plan and usage start the same way: the
-/// pasted text is read, the visitor says where they are headed, and a credential is picked if one came along. Then
-/// the road forks, because the two need different things from the repository's host.
+/// The access panel. Under the home page's form the script fills it in from the answer to a start; a report page's
+/// plan and usage section, and a look's own page, open it filled in.
+/// </summary>
+/// <param name="OwnerIsOrg">Which token form to show for a GitHub repository: an organization's, a person's, or (null) both.</param>
+/// <param name="GitHub">A GitHub.com repository, which the one access reads everything of; false for another host; null
+/// while not known (the script says, from the answer to a start).</param>
+public sealed record AccessPanelModel(Purpose Purpose, ApprovalKind Approval, bool Open = false, bool? OwnerIsOrg = null, string? Owner = null,
+    string? Repo = null, string? Title = null, string? Message = null, bool? GitHub = null);
+
+/// <summary>
+/// The one road. Paste a repository and a trace reads everything: the whole history for the ARK score and, for a
+/// GitHub.com repository, the owner's plan and usage beside it, all with one access lent once (see
+/// <see cref="GitHubAccess"/>). Without access, everything anyone may read is read and the rest is shown as not
+/// available. A look at plan and usage on its own is what a report page asks for when it reads them again.
 /// </summary>
 public sealed class IntakeController : Controller
 {
@@ -32,12 +37,13 @@ public sealed class IntakeController : Controller
     private readonly TraceRegistry _registry;
     private readonly PlanUsageService _usage;
     private readonly UsageLooks _looks;
+    private readonly UsageLookRunner _runner;
     private readonly TracerOptions _options;
     private readonly ILogger<IntakeController> _log;
 
     public IntakeController(RepoIntake intake, AccessProbeService probe, TraceCoordinator coordinator, GitHubGrants grants,
         IOptions<GitHubOptions> github, ReportStore store, TraceRegistry registry, PlanUsageService usage, UsageLooks looks,
-        IOptions<TracerOptions> options, ILogger<IntakeController> log)
+        UsageLookRunner runner, IOptions<TracerOptions> options, ILogger<IntakeController> log)
     {
         _intake = intake;
         _probe = probe;
@@ -48,6 +54,7 @@ public sealed class IntakeController : Controller
         _registry = registry;
         _usage = usage;
         _looks = looks;
+        _runner = runner;
         _options = options.Value;
         _log = log;
     }
@@ -59,6 +66,9 @@ public sealed class IntakeController : Controller
 
     /// <param name="status">invalid | unsupported | blocked | busy</param>
     private JsonResult Stop(string status, string? message) => Json(new { status, message });
+
+    /// <summary>Two requests carried one approval (a second click, a second tab): the first took it.</summary>
+    private const string AlreadyUsed = "That approval on GitHub has just been used by another request, a second click or tab. Approve again to start another.";
 
     /// <summary>Step 1, offline: how the pasted text reads. Called as the visitor types; touches no network.</summary>
     [HttpPost("/intake/resolve"), ValidateAntiForgeryToken]
@@ -76,14 +86,14 @@ public sealed class IntakeController : Controller
             branch = repo.Branch,
             notes = parsed.Notes,
             hasCredential = parsed.EmbeddedCredential is not null,
-            // Every repository can be traced. Plan and usage reads fewer hosts.
+            // Every repository can be traced. Plan and usage, read along with it, is for GitHub.com repositories.
             usage = PlanUsageService.Supports(repo),
         });
     }
 
     /// <summary>
-    /// The common steps, then the fork. Whichever way it goes, the answer has one shape: <c>go</c> with the page to
-    /// open, <c>auth</c> with what to lend, or a refusal (<c>invalid</c>, <c>unsupported</c>, <c>blocked</c>, <c>busy</c>).
+    /// The common steps, then a trace (or a look on its own). Either way, the answer has one shape: <c>go</c> with the
+    /// page to open, <c>auth</c> with what to lend, or a refusal (<c>invalid</c>, <c>unsupported</c>, <c>blocked</c>, <c>busy</c>).
     /// </summary>
     [HttpPost("/intake/start"), ValidateAntiForgeryToken, EnableRateLimiting("probe")]
     public async Task<IActionResult> Start([FromForm] StartRequest request, CancellationToken ct)
@@ -102,7 +112,7 @@ public sealed class IntakeController : Controller
             if (_intake.Open(request, out var error) is not { } intake) return Stop("invalid", error);
             return intake.Purpose switch
             {
-                Purpose.Usage => await LookAsync(intake, ct),
+                Purpose.Usage => await LookAsync(intake, ReturnPath.Clean(Url, request.Back), ct),
                 _ => await TraceAsync(intake, ct),
             };
         }
@@ -113,105 +123,170 @@ public sealed class IntakeController : Controller
         }
     }
 
-    // ---- the fork: a trace ----
+    // ---- a trace: the history, and plan and usage beside it ----
 
     /// <summary>
-    /// Checks access and, when the repository can be read, queues the trace.
-    /// Access is always checked without a credential first, so a token is never used on a repository that is public.
+    /// Checks access and, when the repository can be read, queues the trace and starts the look at plan and usage
+    /// beside it. Access is always checked without a credential first, so a token is never given to git for a
+    /// repository that is public; for a public GitHub repository the access lent reads the owner's plan, bill and
+    /// packages on api.github.com, and nothing else, and is gone when that look ends, seconds later.
     /// </summary>
     private async Task<IActionResult> TraceAsync(Intake intake, CancellationToken ct)
     {
         var repo = intake.Repo;
-        var credential = intake.Credential;
+        var lent = intake.Credential;
+        // A token typed or pasted belongs to this request from the start. An approval on GitHub does once it is spent,
+        // below: until then it stays with the host, so a visitor turned away (a repository the approval cannot read)
+        // can try again with it. Whatever this request owns and does not hand to a trace is wiped when it ends.
+        var owns = intake.Mode != "device";
+        var handed = false;
+        try
+        {
+            var probe = await _probe.ProbeAsync(repo, null, ct);
+            var isPublic = probe.State == AccessState.Public;
+            if (probe.State is AccessState.AuthRequired or AccessState.NotFound && lent is not null)
+                probe = await _probe.ProbeAsync(repo, lent, ct);
+            if (probe.Resolved is not null) repo = probe.Resolved;
 
-        var probe = await _probe.ProbeAsync(repo, null, ct);
-        var unusedCredential = false;
-        if (probe.State == AccessState.Public)
-        {
-            unusedCredential = credential is not null;
-            credential = null;
-        }
-        else if (probe.State is AccessState.AuthRequired or AccessState.NotFound && credential is not null)
-        {
-            probe = await _probe.ProbeAsync(repo, credential, ct);
-        }
-        if (probe.Resolved is not null) repo = probe.Resolved;
-        var mode = credential is null ? "public" : intake.Mode;
-
-        if (!probe.CanTrace)
-        {
-            if (probe.State is not (AccessState.AuthRequired or AccessState.AuthFailed)) return Stop("blocked", probe.Message);
-            return Json(new
+            if (!probe.CanTrace)
             {
-                status = "auth",
-                title = probe.State == AccessState.AuthFailed ? "That credential was not accepted" : $"{repo.DisplayName} needs your permission",
-                chip = "needs access",
-                message = probe.Message,
-                repo = repo.DisplayName,
-                approve = _github.Approval != ApprovalKind.None && repo.Provider == RepoProvider.GitHub,
-                help = TokenHelp(repo),
+                if (probe.State is not (AccessState.AuthRequired or AccessState.AuthFailed)) return Stop("blocked", probe.Message);
+                return await AuthAsync(repo, probe.State == AccessState.AuthFailed ? "That credential was not accepted" : $"{repo.DisplayName} needs your permission",
+                    "needs access", probe.Message, ct);
+            }
+
+            // The repository can be read: from here on the access is used, and one approval pays for one trace.
+            if (!intake.Spend()) return Stop("blocked", AlreadyUsed);
+            owns = true;
+
+            // The one access, split by where it may go (see AccessPlan).
+            var access = AccessPlan.For(isPublic, lent, PlanUsageService.Supports(repo));
+            var mode = access.Git is null ? "public" : intake.Mode;
+            var lookAccess = access.Api is null ? "none" : intake.Mode == "embedded" ? "token" : intake.Mode;
+            var lookOwner = access.Look ? GitHubGrants.NewHandle() : null;
+
+            var client = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+            // From here on the repository can be read, so the request is one for the host's record: which repository,
+            // public or private, when, and from which address and browser. The repository's key is made on first sight.
+            // Nothing of plan and usage is ever written there.
+            var isPrivate = access.Git is not null;
+            var who = ClientInfo.Of(HttpContext);
+            var repoId = await _registry.RepoIdAsync(repo, isPrivate);
+            Task Note(string outcome, string? traceId = null, ReportCard? report = null, string? note = null) =>
+                _registry.RecordAsync(repo, repoId, isPrivate, mode, who, outcome, traceId, report, note);
+
+            if (access.Git is null)
+            {
+                // Already being traced, by this visitor or another: watch that trace. The repository is not cloned
+                // twice. That trace takes no look for this visitor, so the look is taken here.
+                if (_coordinator.FindActive(repo) is { } running)
+                {
+                    await Note("joined", running.Id);
+                    await LookNowAsync(repo, access.Api?.Copy(), lookAccess, lookOwner, ct);
+                    return Go(Url.Action(nameof(TraceController.Watch), "Trace", new { id = running.Id }), "Access settled. Starting the trace…");
+                }
+
+                // Nothing has been pushed since the last report: a second clone would only say the same again. Plan
+                // and usage change by the hour, so they are read afresh.
+                if (_store.FindUnchanged(ReportAddress.RepoKey(repo), probe.Refs, TraceEngine.Version, Analysis.ScoreRuleBook.Version, TimeSpan.FromHours(_options.ReuseUnchangedHours)) is { } same)
+                {
+                    _log.LogInformation("{Provider} repository unchanged since {Stamp}: its report is reused", repo.ProviderName, same.Stamp);
+                    await Note("reused", report: same);
+                    await LookNowAsync(repo, access.Api?.Copy(), lookAccess, lookOwner, ct);
+                    return Go(ReportUrl(same.Folder), "Nothing has been pushed since this repository was last traced. Opening that report…");
+                }
+            }
+
+            if (_coordinator.OverBudget(client))
+            {
+                await Note("refused", note: "The visitor's hourly budget of traces was spent.");
+                return Stop("busy", "You have started a lot of traces in the last hour. Give it a little while and try again.");
+            }
+
+            var job = new TraceJob
+            {
+                Repo = repo, Probe = probe, Credential = access.Git, AccessMode = mode, ClientKey = client, RepoId = repoId,
+            };
+            // The ledger goes into the report, and a public repository's report is public: it says what git was given,
+            // and, for any GitHub repository alike, that plan and usage were read apart. Whether access was lent for
+            // them, and what they showed, is not its business.
+            job.Log(mode switch
+            {
+                "public" => "Access checked: the repository is public, so git was given no credential.",
+                "device" => "Access checked: private. You authorised this host on GitHub; the token is held in memory for this trace only." +
+                            (lent?.Revokes == true ? " This host asks GitHub to revoke it once the clone and the look at plan and usage are done." : ""),
+                "embedded" => "Access checked: private. The credential embedded in the pasted link is held in memory for this trace only.",
+                _ => "Access checked: private. The token you lent is held in memory for this trace only.",
             });
+            if (lookOwner is not null)
+                job.Log("Plan and usage were read apart, for the browser that asked. Nothing of them is in this report.");
+            // The look starts now, beside the trace and not behind the queue, with its own copy of the access, which
+            // it wipes when it ends.
+            if (lookOwner is not null) job.Look = _runner.Start(repo, access.Api?.Copy(), lookAccess, lookOwner, job);
+            // Written down before the trace is queued: a trace can end the moment a worker takes it up, and the end
+            // has to find its row.
+            await Note("queued", job.Id);
+            if (!_coordinator.TryEnqueue(job))
+            {
+                await _registry.FinishAsync(job, refusedBecause: "The queue of traces was full.");
+                return Stop("busy", "The harbour is full: too many traces are queued. Try again in a few minutes.");
+            }
+            // The trace holds the access now when git needs it, and wipes it once the clone is done. For a public
+            // repository the look holds the only copy it needs, and this request's goes when it ends.
+            handed = access.Git is not null;
+            OwnerCookie.Add(HttpContext, job.OwnerKey);
+            if (lookOwner is not null) LookCookie.Add(HttpContext, lookOwner);
+            _log.LogInformation("Trace {Id} queued for {Provider} repository ({Mode} access)", job.Id, repo.ProviderName, mode);
+            return Go(Url.Action(nameof(TraceController.Watch), "Trace", new { id = job.Id }), "Access settled. Starting the trace…");
         }
-
-        var client = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-
-        // From here on the repository can be read, so the request is one for the host's record: which repository,
-        // public or private, when, and from which address and browser. The repository's key is made on first sight.
-        var isPrivate = credential is not null;
-        var who = ClientInfo.Of(HttpContext);
-        var repoId = await _registry.RepoIdAsync(repo, isPrivate);
-        Task Note(string outcome, string? traceId = null, ReportCard? report = null, string? note = null) =>
-            _registry.RecordAsync(repo, repoId, isPrivate, mode, who, outcome, traceId, report, note);
-
-        if (credential is null)
+        finally
         {
-            // Already being traced, by this visitor or another: watch that trace. The repository is not cloned twice.
-            if (_coordinator.FindActive(repo) is { } running)
-            {
-                await Note("joined", running.Id);
-                return Go(Url.Action(nameof(TraceController.Watch), "Trace", new { id = running.Id }), "Access settled. Starting the trace…");
-            }
-
-            // Nothing has been pushed since the last report: a second clone would only say the same again.
-            if (_store.FindUnchanged(ReportAddress.RepoKey(repo), probe.Refs, TraceEngine.Version, TimeSpan.FromHours(_options.ReuseUnchangedHours)) is { } same)
-            {
-                _log.LogInformation("{Provider} repository unchanged since {Stamp}: its report is reused", repo.ProviderName, same.Stamp);
-                await Note("reused", report: same);
-                return Go(ReportUrl(same.Folder), "Nothing has been pushed since this repository was last traced. Opening that report…");
-            }
+            // Lent for one public repository that git did not need, or for a request turned away: nothing is kept.
+            if (owns && !handed) lent?.Wipe();
         }
+    }
 
-        // The approval on GitHub is spent from here on, whether the trace is queued or turned away: one
-        // authorisation, one trace.
-        if (mode == "device") intake.Spend();
-
-        if (_coordinator.OverBudget(client))
+    /// <summary>
+    /// The look at plan and usage, when no trace of this request takes it: the history is already being traced, or
+    /// was traced and nothing has moved since. Taken here, before the answer leaves, so the report opens with it.
+    /// The credential is this look's own and is wiped when it ends. A failure here never stands in the way of the report.
+    /// </summary>
+    private async Task LookNowAsync(RepoRef repo, RepoCredential? credential, string access, string? owner, CancellationToken ct)
+    {
+        if (owner is null)
         {
             credential?.Wipe();
-            await Note("refused", note: "The visitor's hourly budget of traces was spent.");
-            return Stop("busy", "You have started a lot of traces in the last hour. Give it a little while and try again.");
+            return;
         }
+        if (await _runner.RunAsync(repo, credential, access, owner, null, ct) is not null) LookCookie.Add(HttpContext, owner);
+    }
 
-        var job = new TraceJob { Repo = repo, Probe = probe, Credential = credential, AccessMode = mode, ClientKey = client, RepoId = repoId };
-        job.Log(mode switch
+    /// <summary>
+    /// The answer that asks for access. For a GitHub.com repository it offers the one access that reads everything,
+    /// with GitHub's own token forms filled in for the owner; for any other host, that host's read-only token.
+    /// </summary>
+    private async Task<JsonResult> AuthAsync(RepoRef repo, string title, string chip, string message, CancellationToken ct,
+        bool? ownerIsOrg = null, string? owner = null)
+    {
+        var github = PlanUsageService.Supports(repo);
+        owner ??= github ? repo.Path.Split('/')[0] : null;
+        // Whether the owner is a person or an organization is public, and decides which token form fits.
+        if (github && ownerIsOrg is null && owner is { Length: > 0 }) ownerIsOrg = await _usage.OwnerIsOrgAsync(owner, ct);
+        return Json(new
         {
-            "public" => "Access checked: the repository is public. No credential was asked for" + (unusedCredential ? "; the one supplied was not used and was discarded." : "."),
-            "device" => "Access checked: private. You authorised this host on GitHub; the token is held in memory for this trace only.",
-            "embedded" => "Access checked: private. The credential embedded in the pasted link is held in memory for this trace only.",
-            _ => "Access checked: private. The token you lent is held in memory for this trace only.",
+            status = "auth",
+            title,
+            chip,
+            message,
+            repo = repo.DisplayName,
+            approve = _github.Approval != ApprovalKind.None && repo.Provider == RepoProvider.GitHub,
+            github,
+            owner,
+            org = ownerIsOrg,
+            links = github ? GitHubAccess.Links(owner, DateTimeOffset.UtcNow) : null,
+            help = TokenHelp(repo),
         });
-        // Written down before the trace is queued: a trace can end the moment a worker takes it up, and the end
-        // has to find its row.
-        await Note("queued", job.Id);
-        if (!_coordinator.TryEnqueue(job))
-        {
-            credential?.Wipe();
-            await _registry.FinishAsync(job, refusedBecause: "The queue of traces was full.");
-            return Stop("busy", "The harbour is full: too many traces are queued. Try again in a few minutes.");
-        }
-        OwnerCookie.Add(HttpContext, job.OwnerKey);
-        _log.LogInformation("Trace {Id} queued for {Provider} repository ({Mode} access)", job.Id, repo.ProviderName, mode);
-        return Go(Url.Action(nameof(TraceController.Watch), "Trace", new { id = job.Id }), "Access settled. Starting the trace…");
     }
 
     private static object TokenHelp(RepoRef repo) => repo.Provider switch
@@ -277,20 +352,21 @@ public sealed class IntakeController : Controller
         },
     };
 
-    // ---- the fork: a look at plan and usage ----
+    // ---- a look at plan and usage on its own ----
 
     /// <summary>
-    /// One look. The credential is used for the calls of this request and wiped before the answer leaves. Without
-    /// one, only what GitHub shows anyone is read.
+    /// One look, as a report page asks for it to read plan and usage again (with access lent this time, or afresh).
+    /// The credential is used for the calls of this request and wiped before the answer leaves. Without one, only
+    /// what GitHub shows anyone is read.
     /// </summary>
-    private async Task<IActionResult> LookAsync(Intake intake, CancellationToken ct)
+    private async Task<IActionResult> LookAsync(Intake intake, string? back, CancellationToken ct)
     {
         var repo = intake.Repo;
         if (!PlanUsageService.Supports(repo))
             return Stop("unsupported", $"Plan and usage reads GitHub.com repositories for now; this one is on {repo.ProviderName}. You can still trace it.");
 
         // One approval on GitHub, one look: the grant is taken here and forgotten.
-        intake.Spend();
+        if (!intake.Spend()) return Stop("blocked", AlreadyUsed);
         var credential = intake.Credential;
         // A look tells two kinds of access apart: an approval on GitHub, and a token, typed or embedded in the link.
         var mode = intake.Mode == "embedded" ? "token" : intake.Mode;
@@ -304,24 +380,11 @@ public sealed class IntakeController : Controller
                     var look = outcome.Snapshot!;
                     _looks.Put(look);
                     LookCookie.Add(HttpContext, look.OwnerKey);
-                    return Go(Url.Action(nameof(UsageController.Show), "Usage", new { id = look.Id }), "Done. Opening the figures…");
+                    // Back to the report it was asked from, where it now shows; otherwise to the look's own page.
+                    return Go(back is not null ? back + "#usage" : Url.Action(nameof(UsageController.Show), "Usage", new { id = look.Id }), "Done. Opening the figures…");
                 case "auth":
-                    return Json(new
-                    {
-                        status = "auth",
-                        title = outcome.TokenRefused ? "That access was not enough" : "Lend read access for one look",
-                        chip = outcome.TokenRefused ? "not enough access" : "needs access",
-                        message = outcome.Message,
-                        repo = repo.DisplayName,
-                        approve = _github.Approval != ApprovalKind.None,
-                        owner = outcome.Owner,
-                        org = outcome.OwnerIsOrg,
-                        links = new
-                        {
-                            user = PlanUsageService.TokenFormUrl(false, outcome.Owner, DateTimeOffset.UtcNow),
-                            org = PlanUsageService.TokenFormUrl(true, outcome.Owner, DateTimeOffset.UtcNow),
-                        },
-                    });
+                    return await AuthAsync(repo, outcome.TokenRefused ? "That access was not enough" : "Lend read access for one look",
+                        outcome.TokenRefused ? "not enough access" : "needs access", outcome.Message, ct, outcome.OwnerIsOrg, outcome.Owner);
                 default:
                     return Stop("blocked", outcome.Message);
             }

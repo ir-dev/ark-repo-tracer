@@ -1,0 +1,42 @@
+@using ArkRepoTracer.Analysis
+@model PlanHealthCard
+@* Plan health: where the owner's account stands against its plan this month. A status, never a grade: no letter, no
+   number, nothing a badge could show. Live, for the browser that asked; never stored, never part of the ARK score. *@
+@{
+    var (chip, word) = Model.Status switch
+    {
+        "over" => ("bad", "Over"),
+        "watch" => ("warn", "Watch"),
+        "on-track" => ("good", "On track"),
+        _ => ("", "Not available"),
+    };
+}
+<div class="card plan-health" style="margin-top:12px">
+    <div class="card-head">
+        <h3>Plan health <span class="chip @chip">@word</span></h3>
+        <a class="small" href="~/method/score#plan-health">How it is decided</a>
+    </div>
+    <p style="margin-top:8px">@Model.Verdict</p>
+    @if (Model.Factors.Count > 0)
+    {
+        <ul class="plain-list factors" style="margin-top:10px">
+            @foreach (var f in Model.Factors)
+            {
+                <li><span class="chip @(f.Tone switch { "bad" => "bad", "warn" => "warn", "good" => "good", _ => "" })">@f.Label</span> @f.Value @if (f.Band is { Length: > 0 } band) { <span class="muted small">· @band</span> }</li>
+            }
+        </ul>
+    }
+    @if (Model.Unmeasured.Count > 0)
+    {
+        <details style="margin-top:10px">
+            <summary class="small">@Fmt.Count(Model.Unmeasured.Count, "check") not read</summary>
+            <ul class="plain-list small" style="margin-top:6px">
+                @foreach (var u in Model.Unmeasured)
+                {
+                    <li>@u.Label: <span class="muted">@u.Reason</span></li>
+                }
+            </ul>
+        </details>
+    }
+    <p class="muted small" style="margin-top:10px">A status, not a grade. Not part of the ARK score, never stored, and shown only to the browser that read it. Going over what a plan includes within a budget you set is a choice, not a fault.</p>
+</div>

@@ -29,6 +29,24 @@ public sealed record ReportViewModel(TraceReport Report, DateTimeOffset Now, str
 
     /// <summary>A report under a private key is reached by its link alone, and so is its badge.</summary>
     public bool ByPrivateKey => ReportAddress.IsPrivateKey(Report.RepoKey);
+
+    /// <summary>
+    /// Plan and usage, as this browser read them for this repository within the last few minutes: kept in memory for
+    /// the browser that lent the access, never with the report. Null for anyone else, and for that browser later.
+    /// </summary>
+    public UsageReading? Usage { get; init; }
+
+    /// <summary>Whether plan and usage can be read for this repository at all (GitHub.com only, for now).</summary>
+    public bool UsageSupported { get; init; }
+
+    /// <summary>When this host forgets the look shown in <see cref="Usage"/>.</summary>
+    public DateTimeOffset? UsageUntil { get; init; }
+
+    /// <summary>How this host can be approved on GitHub, for the access panel of the plan and usage section.</summary>
+    public ApprovalKind Approval { get; init; }
+
+    /// <summary>The visitor is just back from approving on GitHub to read plan and usage here: the page starts it.</summary>
+    public bool UsageResume { get; init; }
 }
 
 /// <summary>
@@ -72,14 +90,25 @@ public sealed class ReportController : Controller
     private readonly FixPromptService _prompts;
     private readonly BadgeRenderer _badges;
     private readonly TraceRegistry _registry;
+    private readonly UsageLooks _looks;
+    private readonly GitHubGrants _grants;
+    private readonly GitHubOptions _github;
 
-    public ReportController(ReportStore store, FixPromptService prompts, BadgeRenderer badges, TraceRegistry registry)
+    public ReportController(ReportStore store, FixPromptService prompts, BadgeRenderer badges, TraceRegistry registry, UsageLooks looks,
+        GitHubGrants grants, Microsoft.Extensions.Options.IOptions<GitHubOptions> github)
     {
         _store = store;
         _prompts = prompts;
         _badges = badges;
         _registry = registry;
+        _looks = looks;
+        _grants = grants;
+        _github = github.Value;
     }
+
+    /// <summary>Whether a report is of a GitHub.com repository, whose plan and usage can be read beside it.</summary>
+    internal static bool UsageSupported(TraceReport report) =>
+        report.Repo.Provider == "GitHub" && report.Repo.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) && report.Repo.Name.Count(c => c == '/') == 1;
 
     private void Private()
     {
@@ -113,11 +142,24 @@ public sealed class ReportController : Controller
             {
                 var prompts = new FixPrompts(_prompts.Plan(report),
                     report.Recommendations.Items.GroupBy(i => i.Key).ToDictionary(g => g.Key, g => _prompts.Single(report, g.Key) ?? ""));
+                // Plan and usage are never part of the report. This browser's own look, if it read them for this
+                // repository in the last few minutes, is shown beside it; nobody else's ever is.
+                var supported = UsageSupported(report);
+                var look = supported ? _looks.Newest(report.Repo.Name, LookCookie.Read(Request)) : null;
+                // Back from approving on GitHub to read plan and usage on this very page: the page starts the look.
+                var here = (Request.PathBase + Request.Path).Value;
+                var resume = supported && _grants.TakeResume(GitHubCookies.Read(Request, GitHubCookies.Grant)) is { Purpose: Purpose.Usage, Back: { } back } &&
+                             string.Equals(back, here, StringComparison.Ordinal);
                 return View("Index", new ReportViewModel(report, DateTimeOffset.UtcNow, $"{Request.Scheme}://{Request.Host}", _store.RetainDays, prompts,
                     CanDelete: _store.MayDelete(report.RepoKey, report.Stamp, OwnerCookie.Read(Request)),
                     IsLatest: _store.Latest(report.RepoKey)?.Stamp == report.Stamp)
                 {
                     BadgeKey = ReportAddress.IsPrivateKey(report.RepoKey) ? await _registry.BadgeIdAsync(report.RepoKey[(ReportAddress.PrivateRoot.Length + 1)..]) : null,
+                    Usage = look is null ? null : new UsageReading(look),
+                    UsageSupported = supported,
+                    UsageUntil = look is null ? null : _looks.Until(look.Id),
+                    Approval = _github.Approval,
+                    UsageResume = resume,
                 });
             }
             case "report.json":

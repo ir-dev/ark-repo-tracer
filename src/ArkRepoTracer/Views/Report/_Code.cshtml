@@ -150,7 +150,7 @@
                 </div>
                 @if (c.DeadWeightBytes > 0)
                 {
-                    <p class="muted small" style="margin-top:10px">@Fmt.Bytes(c.DeadWeightBytes) of these no longer exist at HEAD, but every clone still downloads them.</p>
+                    <p class="muted small" style="margin-top:10px">@Fmt.Bytes(c.DeadWeightBytes) of these sit at paths that no longer exist at HEAD, yet every clone still carries them (sizes before compression, among the 300 largest versions).</p>
                 }
             }
         </div>

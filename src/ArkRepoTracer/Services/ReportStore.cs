@@ -20,6 +20,12 @@ public sealed record ReportCard(string RepoKey, string Stamp, string Name, strin
 
     public string? Engine { get; init; }
 
+    /// <summary>The ARK score rule book that scored the report (see ScoreRuleBook). 0: a report from before it had versions.</summary>
+    public int Rules { get; init; }
+
+    /// <summary>Checks the report could not measure: they moved nothing, and the dimension's weight shrank with them.</summary>
+    public int Unmeasured { get; init; }
+
     [JsonIgnore] public string Folder => ReportAddress.Folder(RepoKey, Stamp);
 
     public static ReportCard Of(TraceReport report) => new(report.RepoKey, report.Stamp, report.Repo.Name, report.Repo.Provider, report.Repo.IsPrivate,
@@ -28,6 +34,8 @@ public sealed record ReportCard(string RepoKey, string Stamp, string Name, strin
         WebUrl = report.Repo.WebUrl.StartsWith("https://", StringComparison.Ordinal) ? report.Repo.WebUrl : null,
         Refs = report.Refs,
         Engine = report.EngineVersion,
+        Rules = report.Score.RuleBook,
+        Unmeasured = report.Score.Unmeasured.Count,
     };
 }
 
@@ -189,13 +197,18 @@ public sealed partial class ReportStore
     /// A report of this repository made from exactly these branches and tags by this engine, and not long ago.
     /// Tracing again would clone the same history to say the same thing.
     /// </summary>
-    public ReportCard? FindUnchanged(string repoKey, string? refs, string engine, TimeSpan within)
+    /// <param name="rules">The ARK score rule book now in force: a report scored under another is traced again, not
+    /// handed back, so no visitor is given a grade the current rules would not give.</param>
+    public ReportCard? FindUnchanged(string repoKey, string? refs, string engine, int rules, TimeSpan within)
     {
         if (string.IsNullOrEmpty(refs) || within <= TimeSpan.Zero || ReportAddress.IsPrivateKey(repoKey)) return null;
         var since = DateTimeOffset.UtcNow - within;
         return _reports.Values.Select(e => e.Card)
-            .Where(c => c.RepoKey == repoKey && c.Refs == refs && c.Engine == engine && c.GeneratedAt > since)
-            .MaxBy(c => c.Stamp, StringComparer.Ordinal);
+            .Where(c => c.RepoKey == repoKey && c.Refs == refs && c.Engine == engine && c.Rules == rules && c.GeneratedAt > since)
+            // The report that measured the most, then the newest: one that missed a check (GitHub did not answer for
+            // the CI runs, say) is not handed out while a fuller one of the same refs is at hand.
+            .OrderBy(c => c.Unmeasured).ThenByDescending(c => c.Stamp, StringComparer.Ordinal)
+            .FirstOrDefault();
     }
 
     /// <summary>

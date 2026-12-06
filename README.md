@@ -47,7 +47,7 @@ back one report: who built it, how it is holding up, what went wrong along the w
 
 <a href="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer"><img align="right" src="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?layout=vertical&amp;size=l" alt="ARK score of this repository" width="185"></a>
 
-- **One page, from the whole history.** An ARK score from A+ to F over seven dimensions, the people and the
+- **One page, from the whole history.** An ARK score from A+ to F over eight dimensions, the people and the
   bus factor, hotspots, failures, secrets in any commit ever made, AI contribution, and the fixes worth
   making, each one written as a prompt for an AI coding agent.
 - **Paste anything.** A browser link, a clone URL, `owner/repo`, a `git clone …` line, on GitHub, GitLab,
@@ -96,13 +96,13 @@ configuration), or open `ArkRepoTracer.sln` in Visual Studio or Rider and start 
 | Section | What is in it |
 |---|---|
 | **Badge** | The grade as a badge for the repository's README or for a web page, linked back to the report. See [The badge](#the-badge). |
-| **ARK score** | A grade from A+ to F over seven dimensions: security, reliability, maintainability, team resilience, vitality, craft and testing. Every point lost is listed with its reason, and the most valuable fixes are ranked. |
+| **ARK score** | A grade from A+ to F over eight dimensions: security, reliability, maintainability, team resilience, vitality, craft, testing and footprint. Every point lost is listed with the rule that took it, and the most valuable fixes are ranked. A check that could not be measured is listed as such and never counted as passed. See [How the ARK score is decided](#how-the-ark-score-is-decided). |
 | **Recommendations and fix-it prompts** | What to do about what was found, across security, CI/CD, testing, code quality, team, AI governance, releases, visibility, and promotion and community. Each recommendation gives the evidence, the steps, what only a person can do, and when it is done. Each one, and the whole plan, is also written as a prompt for an AI coding agent: copy it from the page or download it as Markdown. |
 | **The story** | The history cut into eras by how busy each month was, the milestones that mark it, and a fingerprint drawn from the rhythm of the commits. |
 | **Activity** | Commits per month, the working week hour by hour in each author's own time zone, the last year day by day, time zones, and release cadence from tags. |
 | **People** | Contributors with their aliases folded together, the bus factor (the degree-of-authorship model of Avelino et al.), orphaned code, arrivals and departures, who works with whom, and bots kept apart. |
 | **AI contribution** | Whether AI agents wrote part of the repository, which ones, and how much: the share of commits, of lines added, and an estimate of the source code at HEAD. The same checks as the rest of the report, on AI-declared commits and on the others, and the agent files the repository carries. |
-| **Code** | Languages, growth, hotspots (large files that change often), files in different modules that keep changing together, the age of the code, and the heaviest objects in history. |
+| **Code** | Languages, growth, hotspots (large files that change often), files in different modules that keep changing together, the age of the code, and the heaviest objects in history. Dead weight counts only blobs at paths that no longer exist at HEAD: an old version of a file that is still there is history, not dead weight. |
 | **Quality of the work** | What the commits are for, commit size, message quality, whether tests change with the code, rework, TODO and FIXME debt over time, silenced warnings, and dependency upkeep. |
 | **Errors, warnings and failures** | Reverts and how long the bad change lived, quick corrections, files that attract fix after fix, committed merge conflicts, a stability "forecast" per quarter, and recent CI runs. |
 | **Secrets and security** | Credentials in any commit ever made, including ones deleted long ago, marked live or buried; credential files; signed commits; security policy and dependency bots. |
@@ -113,50 +113,69 @@ A report can be printed or saved as PDF, and exported as Markdown or JSON. The f
 too: all of it, one area (`?category=security`), or one recommendation. The browser that started a trace can
 delete its report from the report's own page.
 
-## Plan and usage
+## Plan and usage, beside the trace
 
-One form, two destinations: the home page and `/usage` carry the same form, and its two buttons are the two
-roads. Reading what you paste, asking for access and lending it are the same steps for both
-(`POST /intake/start` with `purpose=trace` or `purpose=usage`); only then does the road fork, to a trace or to
-a look. Each asks for no more access than it reads.
+There is one road. Paste a repository and press **Trace it**: for a GitHub.com repository the trace reads the
+history for the ARK score and, beside it, where the owner stands on their GitHub plan this month. One access,
+lent once, serves both (`POST /intake/start`). The old `/usage` address leads to the same form.
 
-`/usage` answers a different question from a trace: where does a repository's owner stand on its GitHub plan
-this month? Paste a GitHub repository and the page shows the plan the account is on, everything that plan
-includes, and how much of it is used. Each allowance gets a meter with a mark for how much of the month has
-passed, so running ahead shows before anything is billed, together with the day it would run out at that pace.
+**Without access**, everything anyone may read is read: the whole history and the full ARK score of a public
+repository, and what GitHub shows anyone about its Actions (cache, artifacts, runs this month). The report's
+**Plan and usage** section then says, in so many words, that the plan, the bill and the packages are not
+available without access, and why: GitHub shows them only to the account itself, or, for an organization, to its
+owners and billing managers. **With access**, the same section shows all of it, and a private repository is
+traced in full. The ARK score never depends on what was lent (see [How the ARK score is decided](#how-the-ark-score-is-decided)).
+
+**Plan health** sits at the top of the section: a status, never a grade. It reads *on track*, *watch* (80% of an
+included amount, or ahead of the month's pace) or *over* (an included amount used up, or anything billed), and
+each check that needs access nobody lent is listed as not read, with what it needs. It is not part of the ARK
+score, is never stored, and is shown only to the browser that read it. Its rules are on the same method page,
+under [`/method/score#plan-health`](#how-the-ark-score-is-decided).
 
 | Part | What is in it | What it needs |
 |---|---|---|
 | **This month, against the plan** | Actions compute (GitHub states the allowance in dollars: $12 on Free, $18 on Pro and Team, $300 on Enterprise Cloud), Actions and Packages storage, Packages data transfer, Git LFS storage and bandwidth, Codespaces (personal accounts), seats (organizations). | **Account permissions → Plan: Read-only** for a personal account. For an organization, **Organization permissions → Plan: Read-only** for its plan and **Administration: Read-only** for its bill, held by an owner or billing manager. |
+| **Packages** | Every package the owner keeps, its versions, untagged and old versions, and which repository each belongs to, with every way to free the room. | `read:packages`: the approval on GitHub, or a classic token. GitHub does not let a fine-grained token read packages. |
 | **This repository** | Its size against GitHub's advice, the Actions cache against its limit, artifacts, its share of the month's minutes, and its runs day by day. | Nothing for a public repository. **Actions: Read-only** for a private one. |
 | **The plan, and the others** | What every plan for that kind of account includes, side by side, with this month's use beside it. | Nothing. |
-| **Limits on every plan** | File and repository size, job and workflow time, matrix size. | Nothing. |
 | **Everything GitHub counted** | The month's usage report per product and SKU: value, covered and billed. | The same as the first row. |
 
-- **Access is lent for one look**, the same way as for a trace. Lend a fine-grained token (the page lists what to
-  tick for a person's repository and for an organization's), or approve once on GitHub. The approval asks for
-  `repo user read:org`, because classic scopes come no smaller. Either is wiped when the look ends.
-- **The token form comes filled in.** Each checklist links to GitHub's token form with its permissions, expiry and
-  name already set, through GitHub's own pre-fill parameters; only the repository is left to pick. GitHub lists
-  *Plan* under Account permissions only while the resource owner is the visitor's own account, so the personal
-  link names no resource owner and GitHub takes that account. An organization's link names the organization.
-- **Without the plan, the visitor can pick it.** With no access, or a token that cannot read the plan, the page
-  offers the plans that kind of account can be on (`/usage/{id}?plan=free`). The pick gives every meter its
-  limit and highlights the plan in the comparison, always labelled as the visitor's pick. A plan GitHub named
-  always wins over a pick. So someone on GitHub Free sees what Free includes without lending anything.
-- **Every number says where it came from**: live from GitHub, or the allowance as GitHub publishes it. The
-  published allowances live in one file, `src/ArkRepoTracer/Services/GitHubPlans.cs`, with the day they were
-  checked and their sources. Update that file when GitHub changes them.
-- **A refusal says what to grant.** The page lists every question with GitHub's answer. For a fine-grained token,
-  GitHub's `X-Accepted-GitHub-Permissions` header names the permission that was missing.
-- **Nothing is written down.** A look is kept in memory for 15 minutes, for the browser that asked (a cookie of
-  its own holds the key), and is not part of the host's record. A look makes about eight API calls through the
-  same gate as everything else (one a second), so it takes around ten seconds.
-- **Billing figures come from GitHub's current billing platform** (`/settings/billing/usage`). The older
-  per-product endpoints are retired. GitHub counts free public-repository minutes in the same "covered" total as
-  the included allowance, so Actions compute can read past its allowance with nothing billed. The meter says so
-  when it happens.
-- GitHub.com only, for now.
+**One access, three ways to lend it.** The access panel offers them all and says what each one shows
+(`src/ArkRepoTracer/Services/GitHubAccess.cs` is the one place that defines them):
+
+- **Approve on GitHub** (the redirect, or a typed code). GitHub's approval comes in whole scopes, and it has no
+  read-only scope for a bill, so it asks for `repo user read:org read:packages`. The panel states the trade
+  plainly: those scopes could also write, and this host only reads. It reads everything.
+- **A fine-grained token**, which can be held to reading. GitHub's token form opens with every permission filled
+  in through its own pre-fill parameters (Contents, Actions and Plan, or for an organization Plan and
+  Administration); only the repository is left to pick. It reads everything except packages.
+- **A classic token** with the same four scopes ticked, for when the packages are what you came for.
+
+**What happens to the access.** For a public repository git is given nothing: the access is used only on
+api.github.com, for plan and usage. The look starts the moment the trace is accepted, beside the trace rather than
+behind the queue, with its own copy of the credential, and wipes that copy when it ends, seconds later. The trace
+wipes its own (the clone's, for a private repository) as soon as the clone and the CI call are done. Where a client
+secret is configured, the token an approval gave is then revoked at GitHub once both have let go of it, and an
+approval nobody used is revoked when it expires. Without a secret, the panel says the token stays valid at GitHub
+until the visitor revokes the approval there. One approval pays for one trace: two requests carrying the same
+approval (a double click, a second tab) cannot both spend it.
+
+**What happens to what GitHub answered.** Nothing of it is written down: not in the report, not in a log, not in
+the host's record. It is kept in this host's memory for the browser that asked (a cookie of its own holds the key)
+for 15 minutes after it was read, and, when it was read beside a trace, for 15 minutes after the report is ready,
+but never past an hour. The report page shows it under "Visible only to you until HH:MM", with a button to forget
+it at once on a shared computer. Anyone else opening the same address sees the "not available without access"
+section, and the section is left out of print and of the Markdown and JSON downloads. The stored report carries
+one neutral line about it, the same for every GitHub repository: "Plan and usage were read apart, for the browser
+that asked. Nothing of them is in this report."
+
+**How it is read.** A look makes at most 24 calls to api.github.com, through the same gate as everything else (one
+a second), and stops asking the moment GitHub says the token asks too often; a visitor's rate limit stops only that
+visitor's look, never the lane everyone shares. Without a lent credential, a repository that turns out to be
+private (even if the host's own `GitHub:ApiToken` could see it) is answered exactly like one GitHub does not show:
+the same calls, the owner as it was pasted, nothing of what that token saw. The published allowances live in
+`src/ArkRepoTracer/Services/GitHubPlans.cs` with the day they were checked; billing figures come from GitHub's
+current billing platform (`/settings/billing/usage`). GitHub.com only, for now.
 
 ## Where a report lives
 
@@ -271,6 +290,58 @@ kept, as for any badge, and is reached only through its own `/private/…` link.
 had their own key, or while the host's record could not be read, still offers its badge at
 `/private/{key}/ark-badge.svg`, linked to the report; tracing the repository again gives it the new kind.
 
+## How the ARK score is decided
+
+By one rule book, the same for every repository, written to be read. Every rule, threshold, weight and formula
+is in `src/ArkRepoTracer/Analysis/ScoreRuleBook.cs`, and the function that applies them
+(`ScoreRuleBook.Score(ScoreInputs)`) is pure: the same inputs always give the same score. The running
+application renders that file as it stands at **`/method/score`**, linked from every page, and gives it as data
+at **`/method/score.json`**, so the page and the score cannot disagree.
+
+The principles every rule keeps:
+
+- **The score is a function of the repository and its host, never of what a visitor lent.** Every value it reads
+  comes from the clone or from facts the host shows anyone. Lending access can show you more about the plan; it
+  cannot move the grade, up or down.
+- **One rule book for everyone.** No rule reads who owns the repository, its stars, its language or who asked.
+  Thresholds are absolute, never curved against other repositories.
+- **Unknown is never scored as good.** A check that does not apply is left out. A check that could not be
+  measured (GitHub did not answer for the CI runs, the secret scan stopped at its time budget) takes nothing:
+  its dimension's weight shrinks with it, the gap is filled at the rate the measured checks lost points, and the
+  report lists it with the reason. Below 50% coverage a dimension is shown as not measured and weighs nothing.
+- **Every point lost is shown**, with the id of the rule that took it, the value it read and the band it fell in.
+  There is one cap: a credential live in the code holds the overall score at 69 or below.
+- **AI use is reported and never scored**, and the owner's plan and bill never enter the score.
+
+| Dimension | Weight | What it measures |
+|---|---:|---|
+| Security | 20 | Credentials in the code and its history, credential files, signed commits, a security policy, a dependency bot. |
+| Reliability | 15 | Reverts and repairs, merge conflicts left in the code, continuous integration and how often it passes. |
+| Team resilience | 15 | Whether the knowledge of the code survives any one person leaving. |
+| Testing | 15 | How much of the code is tests, whether tests change with the code, skipped tests, whether they run in CI. Weight 0 with too little code to judge. |
+| Maintainability | 10 | Commit sizes, debt markers, silenced warnings, rework, very large source files, hidden coupling. |
+| Vitality | 10 | Recent commits, the trend, and releases. |
+| Craft | 10 | Commit messages, the repository checklist, review through pull requests, tidy branches. |
+| Footprint | 5 | What the repository weighs to keep and to clone: packed history, large files left only in history, very large files at HEAD. Read from the clone alone, so always fully measured. |
+
+Each dimension starts at 100 and each rule that applies takes the points of the first band its value falls in.
+The overall score is the weighted mean of the dimensions, each weighted by its share of the effective weights,
+rounded halves away from zero (84.5 is 85). Grades: A+ from 93, A from 85, B from 75, C from 62, D from 48,
+F below.
+
+**Checking a grade by hand.** Every report stores the rule book version that scored it, every figure the rules
+read, and what each rule did: measured (with its value and band), does not apply, or not measured (with the
+reason). The score card's **Show the arithmetic** lays out coverage, effective weight, share and contribution per
+dimension, and every factor links to its rule on `/method/score`. The method page also works one example through
+end to end, lists the known limitations of the rules (solo projects, messages not in English, archived projects,
+monorepos and more) with the rules they come from, and keeps a changelog.
+
+**Changing a rule.** Edit it in `ScoreRuleBook.cs`, raise `ScoreRuleBook.Version` and add a line to its changelog.
+A report records the version that scored it, the badge's hover text names it ("rule book v2"), and a repository
+whose newest report was scored under another version is traced again rather than handed the old grade. Version 2
+(6 December 2026) added Footprint (weight 5, taken from Maintainability), stopped counting CI with no reported runs
+as passed, and corrected dead weight to count only paths gone from HEAD.
+
 ## How AI contribution is decided
 
 By evidence that is in git, and never by guessing from how the code looks. A commit counts as AI-declared when
@@ -318,7 +389,10 @@ A trace needs a copy of the repository for a short time. This is everything that
 - A lent credential is passed to one `git` process through its environment, bound to one host. It is never
   put on a command line, written to disk, or logged. Redirects are not followed while it is attached.
 - Loopback, private, link-local and cloud metadata addresses are refused before any connection is made.
-- The credential is wiped as soon as the clone finishes. The rest of the trace reads the local copy.
+- The credential is wiped as soon as the clone and the CI call are done. The rest of the trace reads the local copy.
+- For a GitHub.com repository, the look at plan and usage holds its own copy of the access, sent only to
+  api.github.com, and wipes it when the look ends. A credential whose holder has wiped it stops every call: it
+  never falls back to the host's own token.
 
 **Afterwards**
 
@@ -398,6 +472,7 @@ never fetched through an API: they are read from the one clone.
 | `git clone --bare` | Once per trace. One download, never retried on failure. |
 | Repository facts (REST) | Once per access check. |
 | Last hundred CI runs (REST) | Once per trace. |
+| Plan and usage (REST, GitHub.com only) | One look beside each trace: at most 24 calls to api.github.com. |
 
 On top of that, the host is kept from being asked more than it needs to be:
 
@@ -446,15 +521,18 @@ sections of `appsettings.json`. For values that belong to one machine, use envir
 | `GitHub:ClientId` | empty | Client id of a GitHub OAuth app. |
 | `GitHub:ClientSecret` | empty | Its client secret. With both set, the access panel offers "Authorize with GitHub": one click, and GitHub sends the visitor back. A secret: keep it out of `appsettings.json`. |
 | `GitHub:DeviceFlowClientId` | empty | Client id of a GitHub OAuth app with the device flow enabled. Where no secret is set it offers "Approve on GitHub" by a typed code instead, and it stands in for `GitHub:ClientId` when that is empty. |
-| `GitHub:ApiToken` | empty | Optional token for metadata calls about public repositories, to raise the API rate limit. It is never used to clone. |
+| `GitHub:ApiToken` | empty | Optional token for metadata calls about public repositories, to raise the API rate limit. It is never used to clone, and nothing it sees of a private repository is shown. Make it a fine-grained token with **Public repositories (read-only)** and nothing else. |
 
 ### Authorise with GitHub
 
 Lending a token works with no setup. To also let a visitor approve on github.com without creating a token,
 register an OAuth app under your GitHub account or organisation. It can be offered in two ways, and the access
-panel shows one of them: the redirect where it is configured, the typed code otherwise. A trace asks GitHub for
-`repo`; plan and usage asks for `repo user read:org`. Either way the token is held in memory under a random
-handle for at most ten minutes, used for one trace or one look, and wiped.
+panel shows one of them: the redirect where it is configured, the typed code otherwise. One approval serves the
+whole trace, plan and usage included, so it asks GitHub for `repo user read:org read:packages` (see
+[Plan and usage, beside the trace](#plan-and-usage-beside-the-trace)). The token is held in memory under a random
+handle for at most ten minutes, taken by exactly one trace or one look, and wiped. With a client secret set, this
+host also revokes the token at GitHub after its last use (`DELETE /applications/{client_id}/token`), and an
+approval nobody used is revoked when it expires.
 
 **By redirect (one click).** Set `GitHub:ClientId` and `GitHub:ClientSecret`. The visitor presses "Authorize
 with GitHub", approves on github.com, and comes back to the page they left, which carries on by itself. On the

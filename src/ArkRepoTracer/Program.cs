@@ -42,9 +42,12 @@ static SocketsHttpHandler Handler() => new()
     PooledConnectionLifetime = TimeSpan.FromMinutes(5),
     ConnectTimeout = TimeSpan.FromSeconds(10),
 };
-builder.Services.AddHttpClient<ProviderClient>().ConfigurePrimaryHttpMessageHandler(Handler);
-builder.Services.AddHttpClient<GitHubDeviceFlow>().ConfigurePrimaryHttpMessageHandler(Handler);
-builder.Services.AddHttpClient<GitHubWebFlow>().ConfigurePrimaryHttpMessageHandler(Handler);
+// Nor does it log what it asks: an address can name an account, a private repository or a package, and plan and
+// usage are never written down. Removed here, so no settings file can turn the request log back on.
+builder.Services.AddHttpClient<ProviderClient>().ConfigurePrimaryHttpMessageHandler(Handler).RemoveAllLoggers();
+builder.Services.AddHttpClient<GitHubDeviceFlow>().ConfigurePrimaryHttpMessageHandler(Handler).RemoveAllLoggers();
+builder.Services.AddHttpClient<GitHubWebFlow>().ConfigurePrimaryHttpMessageHandler(Handler).RemoveAllLoggers();
+builder.Services.AddHttpClient<GitHubTokenRevoker>().ConfigurePrimaryHttpMessageHandler(Handler).RemoveAllLoggers();
 
 builder.Services.AddSingleton<WorkspaceManager>();
 builder.Services.AddSingleton<HostGate>();
@@ -56,7 +59,8 @@ builder.Services.AddSingleton<FixPromptService>();
 builder.Services.AddSingleton<BadgeRenderer>();
 builder.Services.AddSingleton<TraceCoordinator>();
 builder.Services.AddSingleton<GitHubGrants>();
-builder.Services.AddSingleton<ArkRepoTracer.Controllers.UsageLooks>();
+builder.Services.AddSingleton<UsageLooks>();
+builder.Services.AddSingleton<UsageLookRunner>();
 // The steps a trace and a look share, before the road forks (IntakeController).
 builder.Services.AddTransient<RepoIntake>();
 builder.Services.AddTransient<PlanUsageService>();

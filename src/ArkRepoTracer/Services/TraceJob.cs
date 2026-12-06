@@ -44,8 +44,21 @@ public sealed class TraceJob
     public required RepoRef Repo { get; init; }
     public required AccessProbe Probe { get; init; }
 
-    /// <summary>The lent credential. Wiped as soon as the clone and the provider calls are done.</summary>
+    /// <summary>
+    /// The credential git clones with: the one lent, for a repository that needed it, and none for a public one.
+    /// Wiped as soon as the clone and the provider calls are done.
+    /// </summary>
     public RepoCredential? Credential { get; init; }
+
+    /// <summary>
+    /// The look at plan and usage taken beside this trace, for the browser that started it, with its own copy of the
+    /// access (see <see cref="UsageLookRunner"/>). Null when there is none to take: plan and usage reads GitHub.com
+    /// repositories only. The trace never holds that access itself.
+    /// </summary>
+    public Task<UsageSnapshot?>? Look { get; set; }
+
+    /// <summary>The look, once taken. It is kept in this host's memory (UsageLooks), never with the report.</summary>
+    public string? LookId { get; set; }
 
     /// <summary>public | token | embedded | device</summary>
     public string AccessMode { get; init; } = "public";
@@ -61,6 +74,7 @@ public sealed class TraceJob
 
     public TracePhase[] Phases { get; } =
     [
+        new("usage", "Reading plan and usage on GitHub, beside the trace"),
         new("clone", "Borrowing a copy of the repository"),
         new("history", "Walking every commit, first to last"),
         new("patches", "Reading every line ever added or removed"),
@@ -83,6 +97,13 @@ public sealed class TraceJob
         var p = Phase(key);
         p.Done = done;
         p.Total = total;
+        p.Detail = detail;
+    }
+
+    public void Skip(string key, string detail)
+    {
+        var p = Phase(key);
+        p.State = "skipped";
         p.Detail = detail;
     }
 

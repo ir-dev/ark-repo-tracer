@@ -83,7 +83,7 @@ public sealed class GitRunner
         env["LC_ALL"] = "C";
         env["LANG"] = "C";
 
-        if (auth is not null && !auth.Credential.IsWiped)
+        if (auth is not null && auth.Credential.TryGetSecret(out var secret))
         {
             var user = auth.Credential.Username ?? auth.Provider switch
             {
@@ -92,7 +92,7 @@ public sealed class GitRunner
                 RepoProvider.Bitbucket => "x-token-auth",
                 _ => "git",
             };
-            var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{auth.Credential.Secret}"));
+            var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{secret}"));
             // The header is bound to this one host, and with a credential in play git may not follow redirects at all.
             env["GIT_CONFIG_COUNT"] = "2";
             env["GIT_CONFIG_KEY_0"] = $"http.https://{auth.Host}/.extraHeader";

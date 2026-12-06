@@ -168,7 +168,9 @@ public sealed class ProviderClient
     /// caller must show nothing from a repository that turns out to be private.
     /// </summary>
     public Task<ApiAnswer> GitHubAsync(string pathAndQuery, RepoCredential? credential, CancellationToken ct, TimeSpan? patience = null) =>
-        GetAsync(_gitHub.ApiBase + pathAndQuery, GitHubBearer(credential), Lent(credential), ct, GitHubJson, patience);
+        As(credential, HostGitHubToken, out var bearer, out var lent)
+            ? GetAsync(_gitHub.ApiBase + pathAndQuery, bearer, lent, ct, GitHubJson, patience)
+            : Task.FromResult(new ApiAnswer(ApiAnswer.NotAsked, null));
 
     /// <summary>The body, up to <paramref name="max"/> bytes. A longer one is cut there, or refused (null).</summary>
     private static async Task<byte[]?> ReadAsync(HttpResponseMessage response, int max, bool cut, CancellationToken ct)
@@ -190,18 +192,35 @@ public sealed class ProviderClient
     /// <summary>A running trace can stand in line for a host far longer than a visitor looking at a page.</summary>
     private static readonly TimeSpan InTheBackground = TimeSpan.FromMinutes(2);
 
-    private static bool Lent(RepoCredential? credential) => credential is { IsWiped: false };
+    /// <summary>
+    /// Who a call is made as. Without a credential: anonymously, or, on GitHub, as this host's optional metadata token.
+    /// With a visitor's credential: as the visitor, and only while the credential lasts. One that has been wiped stops
+    /// the call (false). It never falls back to the host's token, which could see what the visitor could not, and
+    /// whose answers would then be taken for the visitor's.
+    /// </summary>
+    private static bool As(RepoCredential? credential, string? hostToken, out string? bearer, out bool lent)
+    {
+        lent = credential is not null;
+        if (credential is null)
+        {
+            bearer = hostToken;
+            return true;
+        }
+        return credential.TryGetSecret(out bearer);
+    }
 
-    /// <summary>The visitor's credential when there is one; otherwise the host's optional metadata token.</summary>
-    private string? GitHubBearer(RepoCredential? credential) =>
-        credential is { IsWiped: false } ? credential.Secret : NullIfEmpty(_gitHub.ApiToken);
+    private string? HostGitHubToken => NullIfEmpty(_gitHub.ApiToken);
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
     public async Task<RepoRef?> ResolveGitHubIdAsync(long id, RepoCredential? credential, CancellationToken ct)
     {
-        using var doc = await GetJsonAsync($"{_gitHub.ApiBase}/repositories/{id}", GitHubBearer(credential), Lent(credential), ct, GitHubJson);
+        if (!As(credential, HostGitHubToken, out var bearer, out var lent)) return null;
+        using var doc = await GetJsonAsync($"{_gitHub.ApiBase}/repositories/{id}", bearer, lent, ct, GitHubJson);
         if (doc is null || !doc.RootElement.TryGetProperty("full_name", out var fullName)) return null;
+        // Read without the visitor's access, the answer may have come through this host's own token. A private
+        // repository seen that way is not named: to this visitor it is an id GitHub does not show.
+        if (!lent && Bool(doc.RootElement, "private") != false) return null;
         var name = fullName.GetString();
         if (string.IsNullOrEmpty(name) || name.Count(c => c == '/') != 1) return null;
         return new RepoRef
@@ -217,7 +236,8 @@ public sealed class ProviderClient
         {
             case RepoProvider.GitHub:
             {
-                using var doc = await GetJsonAsync($"{_gitHub.ApiBase}/repos/{repo.Path}", GitHubBearer(credential), Lent(credential), ct, GitHubJson);
+                if (!As(credential, HostGitHubToken, out var bearer, out var lent)) return null;
+                using var doc = await GetJsonAsync($"{_gitHub.ApiBase}/repos/{repo.Path}", bearer, lent, ct, GitHubJson);
                 if (doc is null) return null;
                 var r = doc.RootElement;
                 return new RepoMeta
@@ -243,8 +263,8 @@ public sealed class ProviderClient
             }
             case RepoProvider.GitLab:
             {
-                var bearer = credential is { IsWiped: false } ? credential.Secret : null;
-                using var doc = await GetJsonAsync($"https://{repo.Host}/api/v4/projects/{Uri.EscapeDataString(repo.Path)}?license=true", bearer, Lent(credential), ct);
+                if (!As(credential, null, out var bearer, out var lent)) return null;
+                using var doc = await GetJsonAsync($"https://{repo.Host}/api/v4/projects/{Uri.EscapeDataString(repo.Path)}?license=true", bearer, lent, ct);
                 if (doc is null) return null;
                 var r = doc.RootElement;
                 return new RepoMeta
@@ -277,8 +297,9 @@ public sealed class ProviderClient
         var runs = new List<(string Workflow, string Outcome, double? Minutes)>();
         if (repo.Provider == RepoProvider.GitHub)
         {
+            if (!As(credential, HostGitHubToken, out var bearer, out var lent)) return null;
             using var doc = await GetJsonAsync($"{_gitHub.ApiBase}/repos/{repo.Path}/actions/runs?per_page=100&exclude_pull_requests=true",
-                GitHubBearer(credential), Lent(credential), ct, GitHubJson, InTheBackground);
+                bearer, lent, ct, GitHubJson, InTheBackground);
             if (doc is null || !doc.RootElement.TryGetProperty("workflow_runs", out var list)) return null;
             // Judge the pipeline by runs that built a change. Housekeeping on a timer (stale-issue lockers and the
             // like) always passes in seconds and would drown them out, so it only counts when there is nothing else.
@@ -299,8 +320,8 @@ public sealed class ProviderClient
         }
         else if (repo.Provider == RepoProvider.GitLab)
         {
-            var bearer = credential is { IsWiped: false } ? credential.Secret : null;
-            using var doc = await GetJsonAsync($"https://{repo.Host}/api/v4/projects/{Uri.EscapeDataString(repo.Path)}/pipelines?per_page=100", bearer, Lent(credential), ct, patience: InTheBackground);
+            if (!As(credential, null, out var bearer, out var lent)) return null;
+            using var doc = await GetJsonAsync($"https://{repo.Host}/api/v4/projects/{Uri.EscapeDataString(repo.Path)}/pipelines?per_page=100", bearer, lent, ct, patience: InTheBackground);
             if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array) return null;
             foreach (var run in doc.RootElement.EnumerateArray())
             {
@@ -319,7 +340,9 @@ public sealed class ProviderClient
         }
         else return null;
 
-        if (runs.Count == 0) return null;
+        // The host answered, with nothing to judge: CI that has not completed a run.
+        if (runs.Count == 0)
+            return new CiSignals { Unread = repo.Provider == RepoProvider.GitHub ? "GitHub reports no completed workflow runs" : "GitLab reports no finished pipelines" };
         var decided = runs.Where(r => r.Outcome is "success" or "failure").ToList();
         var durations = runs.Where(r => r.Minutes is > 0 and < 24 * 60).Select(r => r.Minutes!.Value).OrderBy(m => m).ToList();
         return new CiSignals

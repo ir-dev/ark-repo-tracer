@@ -29,6 +29,9 @@ public sealed class HostGate
         public DateTimeOffset RestUntil = DateTimeOffset.MinValue;
         /// <summary>This host's own allowance (anonymous, or its metadata token) is spent. A visitor's own token has its own.</summary>
         public DateTimeOffset OwnRestUntil = DateTimeOffset.MinValue;
+        /// <summary>What the host last said is left of this host's own allowance, and until when that holds.</summary>
+        public long? OwnRemaining;
+        public DateTimeOffset OwnRemainingUntil = DateTimeOffset.MinValue;
         public int Strikes;
     }
 
@@ -106,6 +109,15 @@ public sealed class HostGate
         };
         var remaining = Number(response, "x-ratelimit-remaining") ?? Number(response, "ratelimit-remaining");
         var reset = Number(response, "x-ratelimit-reset") ?? Number(response, "ratelimit-reset");
+        if (own && remaining is not null)
+        {
+            var lane = Of(host);
+            lock (lane)
+            {
+                lane.OwnRemaining = remaining;
+                lane.OwnRemainingUntil = reset is > 0 ? DateTimeOffset.FromUnixTimeSeconds(reset.Value) : now + MaxRest;
+            }
+        }
 
         if (remaining == 0)
         {
@@ -121,10 +133,27 @@ public sealed class HostGate
             return;
         }
 
-        if (status == 429 || status is 403 or 503 && (retryAfter is not null || saysRateLimit))
+        if (status == 503 && (retryAfter is not null || saysRateLimit))
+            // The host itself is struggling: everyone waits.
             SlowDown(host, retryAfter);
+        else if (status == 429 || status == 403 && (retryAfter is not null || saysRateLimit))
+        {
+            // Too many asks from one identity. This host's own: its lane rests. A visitor's token: that visitor's look
+            // asks nothing more (PlanUsageService stops), and nobody else is made to wait for it.
+            if (own) SlowDown(host, retryAfter);
+        }
         else if (status < 400)
             lock (Of(host)) Of(host).Strikes = 0;
+    }
+
+    /// <summary>
+    /// What is left of this host's own allowance with <paramref name="host"/> (anonymous, or its metadata token), as
+    /// the host last said; null when it has not said, or its window has since renewed.
+    /// </summary>
+    public long? OwnRemaining(string host)
+    {
+        var lane = Of(host);
+        lock (lane) return lane.OwnRemainingUntil > _time.GetUtcNow() ? lane.OwnRemaining : null;
     }
 
     /// <summary>

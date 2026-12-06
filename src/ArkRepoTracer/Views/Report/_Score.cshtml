@@ -1,9 +1,18 @@
+@using ArkRepoTracer.Analysis
 @model ReportViewModel
 @{
     var r = Model.Report;
     var s = r.Score;
     var o = r.Overview;
     var tone = Fmt.GradeTone(s.Grade);
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    // A report from before the rule book (version 0) has no shares, coverage or outcomes: it shows its weights as they were.
+    var booked = s.RuleBook > 0;
+    int[] whole = booked ? ScoreRuleBook.WholePercents(s.Dimensions.Select(d => d.Effective).ToList()) : [];
+    var totalEffective = s.Dimensions.Sum(d => d.Effective);
+    string RuleLabel(string id) => ScoreRuleBook.Find(id)?.Label ?? id;
+    string Two(double v) => v.ToString(v == Math.Floor(v) ? "0" : "0.00", inv);
+    int NominalOf(Dimension d) => ScoreRuleBook.Dimensions.FirstOrDefault(x => x.Key == d.Key)?.Weight ?? d.Weight;
 }
 <section class="section" id="score">
     <div class="card tone @tone">
@@ -16,6 +25,22 @@
             <div class="stack tight">
                 <p class="verdict">@s.Verdict</p>
                 <div class="meter @tone" role="img" aria-label="@s.Overall out of 100"><i style="width:@(s.Overall)%"></i></div>
+                @if (booked)
+                {
+                    <p class="muted small">
+                        @s.Measured of @s.Checks checks measured@(s.Unmeasured.Count > 0 ? $" · {s.Unmeasured.Count} not measured" : "")
+                        · <a href="~/method/score">How the ARK score is decided</a>
+                    </p>
+                    @if (s.Unmeasured.Count > 0)
+                    {
+                        <details class="more">
+                            <summary>What was not measured, and why</summary>
+                            <ul class="plain-list small" style="margin-top:6px">
+                                @foreach (var u in s.Unmeasured) { <li>@u.Label: @u.Reason <a class="muted" href="~/method/score#rule-@u.Rule">@u.Rule</a></li> }
+                            </ul>
+                        </details>
+                    }
+                }
                 <p class="muted small"><span class="chip @(s.Confidence == "high" ? "good" : s.Confidence == "medium" ? "warn" : "bad")">@s.Confidence confidence</span> @s.ConfidenceNote</p>
                 <p>@r.Story.Headline</p>
             </div>
@@ -39,29 +64,85 @@
 
     <div class="grid g2" style="margin-top:18px">
         <div class="card">
-            <div class="card-head"><div><h2>Scorecard</h2><p>Each dimension starts at 100 and loses points for what was found. Open one to see every factor.</p></div></div>
-            @foreach (var d in s.Dimensions)
+            <div class="card-head"><div><h2>Scorecard</h2><p>Each dimension starts at 100 and loses points for what was found. Open one to see every factor@(booked ? ", and the rule behind it" : "").</p></div></div>
+            @for (var i = 0; i < s.Dimensions.Count; i++)
             {
-                var dt = d.Weight == 0 ? "neutral" : Fmt.GradeTone(d.Grade);
+                var d = s.Dimensions[i];
+                var counted = booked ? d.Effective > 0 : d.Weight > 0;
+                var dt = counted ? Fmt.GradeTone(d.Grade) : "neutral";
+                // A rule that does not apply because a sibling of the same name spoke instead (the solo-project and
+                // two-person bus factor) is not listed again.
+                var notApplicable = d.Rules.Where(x => x.State == ScoreRuleBook.NotApplicable && d.Factors.All(f => f.Label != RuleLabel(x.Rule))).ToList();
+                var notMeasured = d.Rules.Where(x => x.State == ScoreRuleBook.NotMeasured).ToList();
                 <details class="dimension">
                     <summary class="dim">
                         <span class="name">@d.Name<small>@d.Summary</small></span>
-                        <span class="meter @dt" aria-hidden="true"><i style="width:@(d.Weight == 0 ? 0 : d.Score)%"></i></span>
-                        <span class="val">@(d.Weight == 0 ? "n/a" : d.Score.ToString())</span>
-                        @if (d.Weight > 0) { <span class="grade sm @dt">@d.Grade</span> } else { <span></span> }
+                        <span class="meter @dt" aria-hidden="true"><i style="width:@(counted ? d.Score : 0)%"></i></span>
+                        <span class="val">@(counted ? d.Score.ToString() : "n/a")</span>
+                        @if (counted) { <span class="grade sm @dt">@d.Grade</span> } else { <span></span> }
                     </summary>
                     <ul class="factors">
                         @foreach (var f in d.Factors)
                         {
                             <li>
                                 <span class="ic t-@f.Tone" aria-hidden="true">@(f.Tone == "good" ? "✓" : f.Tone == "neutral" ? "·" : "!")</span>
-                                <span>@f.Label</span>
+                                <span>@f.Label@if (f.Rule is not null) {<text> </text><a class="muted" style="font-size:11px" href="~/method/score#rule-@f.Rule" title="@f.Band">@f.Rule</a>}@if (f.Band is not null) {<small class="muted" style="display:block;font-size:11.5px">@f.Band</small>}</span>
                                 <span class="num">@f.Value</span>
                                 <span class="pts t-@f.Tone">@(f.Points == 0 ? "" : f.Points.ToString())</span>
                             </li>
                         }
-                        <li class="muted"><span></span><span>Weight in the overall score</span><span class="num">@d.Weight%</span><span></span></li>
+                        @foreach (var u in notMeasured)
+                        {
+                            <li class="muted"><span aria-hidden="true">?</span><span>@RuleLabel(u.Rule): not measured, @u.Reason</span><span></span><span></span></li>
+                        }
+                        @if (notApplicable.Count > 0)
+                        {
+                            <li class="muted small"><span></span><span>Does not apply: @string.Join("; ", notApplicable.Select(x => $"{RuleLabel(x.Rule)} ({x.Reason})"))</span><span></span><span></span></li>
+                        }
+                        @if (booked)
+                        {
+                            <li class="muted"><span></span><span>@(counted ? "Share of the overall score" : d.Weight == 0 ? "Not counted: too little code to judge" : "Not counted: too little measured")</span><span class="num">@(counted ? $"{whole[i]}%" : "")</span><span></span></li>
+                        }
+                        else
+                        {
+                            <li class="muted"><span></span><span>Weight in the overall score</span><span class="num">@d.Weight%</span><span></span></li>
+                        }
                     </ul>
+                </details>
+            }
+            @if (booked)
+            {
+                <details class="more">
+                    <summary>Show the arithmetic</summary>
+                    <div class="table-wrap" style="margin-top:8px">
+                        <table>
+                            <thead><tr><th>Dimension</th><th class="n">Weight</th><th class="n">Coverage</th><th class="n">Share</th><th class="n">Score</th><th class="n">Cost</th></tr></thead>
+                            <tbody>
+                                @for (var i = 0; i < s.Dimensions.Count; i++)
+                                {
+                                    var d = s.Dimensions[i];
+                                    var score = Math.Clamp(d.RawScore, 0, 100);
+                                    if (d.Effective <= 0)
+                                    {
+                                        <tr><td>@d.Name</td><td class="n">@NominalOf(d)</td><td colspan="4" class="muted">@(d.Weight == 0
+                                            ? $"not counted (fewer than {ScoreRuleBook.MinCodeFiles} source files); its {NominalOf(d)} is shared among the others"
+                                            : $"not measured (only {d.Coverage:0%} of its points could be read); its {NominalOf(d)} is shared among the others")</td></tr>
+                                    }
+                                    else
+                                    {
+                                        var share = d.Effective / totalEffective;
+                                        <tr><td>@d.Name</td><td class="n">@d.Weight</td><td class="n">@((d.Coverage * 100).ToString("0", inv))%</td><td class="n">@whole[i]%</td><td class="n">@Two(score)</td><td class="n">@((share * (100 - score)).ToString("0.00", inv))</td></tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="small muted" style="margin-top:8px">
+                        Cost to the overall score = share × (100 − score). Unrounded, the costs add up to @((100 - s.RawOverall).ToString("0.00", inv)), so the raw overall score is
+                        100 − @((100 - s.RawOverall).ToString("0.00", inv)) = <b>@s.RawOverall.ToString("0.00", inv)</b>, rounded with halves away from zero to <b>@(s.Capped ? ScoreRuleBook.Round(s.RawOverall) : s.Overall)</b>.
+                        @if (s.Capped) { <text>Capped at @ScoreRuleBook.LiveCredentialCap: a live credential.</text> }
+                        Grade <b>@s.Grade</b>. <a href="~/method/score">Every rule and step</a>.
+                    </p>
                 </details>
             }
         </div>

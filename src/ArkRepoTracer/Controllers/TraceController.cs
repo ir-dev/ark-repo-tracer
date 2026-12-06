@@ -55,7 +55,11 @@ public sealed class TraceController : Controller
         // Several visitors may be watching one trace of a public repository. Only the one who started it may stop it.
         if (ReportStore.IsValidId(id) && _coordinator.Get(id) is { State: TraceState.Queued or TraceState.Running } job &&
             OwnerCookie.Read(Request).Contains(job.OwnerKey))
+        {
             job.Cancellation.Cancel();
+            // A trace still waiting in the queue drops the access it was lent now, not when a worker takes it up.
+            if (job.State == TraceState.Queued) job.Credential?.Wipe();
+        }
         return Json(new { ok = true });
     }
 }

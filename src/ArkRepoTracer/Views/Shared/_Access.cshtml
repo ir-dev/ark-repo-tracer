@@ -1,47 +1,48 @@
 @model AccessPanelModel
-@* The one access panel, for a trace and for a look at plan and usage. data-purpose decides which half shows
-   (data-when), so the page can change its mind without a reload; the script fills in the rest from the answer to a
-   start. A look opens it already filled in. *@
+@* The one access panel. For a GitHub.com repository it offers the one access that reads everything a trace reads:
+   the repository when it is private, its Actions data, the owner's plan and bill, and the packages (data-github).
+   For any other host, that host's own read-only token. The script fills it in from the answer to a start; a report
+   page's plan and usage section opens it already filled in. *@
 @{
     var usage = Model.Purpose == Purpose.Usage;
     var org = Model.OwnerIsOrg switch { true => "true", false => "false", _ => null };
+    var github = Model.GitHub switch { true => "true", false => "false", _ => null };
     var ownerAt = Model.Owner is { Length: > 0 } o ? "@" + o : "";
     var now = DateTimeOffset.UtcNow;
     var title = Model.Title ?? (usage ? "Lend read access for one look" : "This repository needs your permission");
 }
-<div class="card tone warn access" id="access" data-purpose="@Model.Purpose.Key()" data-org="@org" hidden="@(!Model.Open)">
+<div class="card tone warn access" id="access-panel" data-purpose="@Model.Purpose.Key()" data-org="@org" data-github="@github" hidden="@(!Model.Open)">
     <h2 id="access-title">@title</h2>
     <p id="access-msg" style="margin-top:6px">@Model.Message</p>
 
-    <div class="grant-map" data-when="usage">
-        <p class="small muted">What each grant lets this page show:</p>
+    <div class="grant-map" data-where="github">
+        <p class="small muted">One access reads everything. What each grant lets the report show:</p>
         <ul>
-            <li><b>Actions: Read-only</b> <span>the Actions cache, artifacts and workflow runs, for a private repository</span></li>
-            <li data-for="user"><b>Plan: Read-only</b> <span>a personal account's plan, and this month's usage and bill</span></li>
-            <li data-for="org"><b>Plan: Read-only</b> <span>an organization's plan and seats</span></li>
-            <li data-for="org"><b>Administration: Read-only</b> <span>an organization's usage and bill this month</span></li>
+            @foreach (var (grant, shows, forWhom) in GitHubAccess.Grants)
+            {
+                <li data-for="@forWhom"><b>@grant</b> <span>@shows</span></li>
+            }
         </ul>
     </div>
 
-    @* One approval is offered: the redirect where a client secret is configured, the typed code otherwise.
-       A trace offers it only for a GitHub repository, so there it waits for the answer to say so. *@
+    @* One approval is offered: the redirect where a client secret is configured, the typed code otherwise. It is
+       offered only for a GitHub repository, so it waits for the answer to say so. *@
     @if (Model.Approval != ApprovalKind.None)
     {
-        <div id="approve" hidden="@(!usage)">
+        <div id="approve" hidden="@(Model.GitHub != true)">
             <div class="actions">
                 @if (Model.Approval == ApprovalKind.Redirect)
                 {
                     <button class="btn" id="github-go" type="button">Authorize with GitHub</button>
-                    <span class="muted small" data-when="trace">One click: GitHub asks you to approve, and brings you back here to the trace.</span>
-                    <span class="muted small" data-when="usage">One click: GitHub asks you to approve, and brings you back here to the figures. GitHub's approval can only ask for whole scopes (<code>repo</code>, <code>user</code>, <code>read:org</code>); this page only reads.</span>
+                    <span class="muted small">One click: GitHub asks you to approve once, for everything here, and brings you back.</span>
                 }
                 else
                 {
                     <button class="btn" id="device-go" type="button">Approve on GitHub</button>
-                    <span class="muted small" data-when="trace">Nothing to copy or create: approve a one-time code on github.com.</span>
-                    <span class="muted small" data-when="usage">Nothing to create: approve a one-time code on github.com. GitHub's approval can only ask for whole scopes (<code>repo</code>, <code>user</code>, <code>read:org</code>); this page only reads.</span>
+                    <span class="muted small">Nothing to create: approve a one-time code on github.com, once, for everything here.</span>
                 }
             </div>
+            <p class="muted small" style="margin-top:8px">The plain trade: GitHub's approval comes in whole scopes (@for (var i = 0; i < GitHubAccess.ClassicScopes.Count; i++) {<code>@GitHubAccess.ClassicScopes[i]</code>@(i < GitHubAccess.ClassicScopes.Count - 1 ? ", " : "")}), and it has no read-only scope for a bill, so what you approve could also change your profile and your repositories. This host only reads: it uses the token for this one trace and wipes it@(Model.Approval == ApprovalKind.Redirect ? ", and then asks GitHub to revoke the token itself" : ". It cannot revoke the token at GitHub (that needs a client secret it does not have), so the token stays valid there until you revoke the approval"). The approval stays listed on github.com under Settings → Applications until you remove it there. For a token that can only read, use a fine-grained token below; it shows everything but the packages.</p>
             @if (Model.Approval == ApprovalKind.Device)
             {
                 <div id="device-wait" hidden style="margin-top:14px">
@@ -50,45 +51,49 @@
                     <p class="muted small" id="device-state" style="margin-top:8px">Waiting for you to approve…</p>
                 </div>
             }
-            <div class="or"><span data-when="trace">or lend a token</span><span data-when="usage">or lend a fine-grained token, which can be held to reading only</span></div>
+            <div class="or"><span>or lend a token</span></div>
         </div>
     }
 
-    <div data-when="trace">
+    <div data-where="host">
         <p><b id="help-label">Read-only access token</b> <a id="help-url" href="#" target="_blank" rel="noopener noreferrer" class="small">Create one</a></p>
         <ol id="help-steps"></ol>
     </div>
 
-    <div data-when="usage">
-        <p><b>A fine-grained personal access token</b></p>
-
+    <div data-where="github">
         <div class="grant-for" data-for="user">
-            <h4>For a repository of a personal account</h4>
-            <p class="small"><a data-token-link="user" href="@PlanUsageService.TokenFormUrl(false, Model.Owner, now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with these filled in</a>. Only the repository is left to pick.</p>
+            <h4>A fine-grained token, for a repository of a personal account</h4>
+            <p class="small"><a data-token-link="user" href="@GitHubAccess.FineGrainedUrl(false, Model.Owner, now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with these filled in</a>. Only the repository is left to pick. It reads everything except packages.</p>
             <ol>
                 <li><b>Resource owner:</b> your own account <span data-fill="owner">@ownerAt</span>. GitHub shows a plan and a bill only to its own account. <small>Plan is listed under Account permissions only while the resource owner is your own account. If it is missing from the list, the resource owner is set to an organization.</small></li>
                 <li><b>Repository access:</b> Only select repositories, and pick <span data-fill="repo">@(Model.Repo ?? "this repository")</span>.</li>
-                <li><b>Repository permissions → Actions:</b> Read-only. <small>Metadata: Read-only is added by GitHub on its own.</small></li>
+                <li><b>Repository permissions → Contents:</b> Read-only. <small>For a private repository's history. Metadata: Read-only is added by GitHub on its own.</small></li>
+                <li><b>Repository permissions → Actions:</b> Read-only.</li>
                 <li><b>Account permissions → Plan:</b> Read-only.</li>
                 <li><b>Expiration:</b> 7 days or less. Revoke it when you are done.</li>
             </ol>
         </div>
         <div class="grant-for" data-for="org">
-            <h4>For a repository of an organization</h4>
-            <p class="small"><a data-token-link="org" href="@PlanUsageService.TokenFormUrl(true, Model.Owner, now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with these filled in</a>. Only the repository is left to pick.</p>
+            <h4>A fine-grained token, for a repository of an organization</h4>
+            <p class="small"><a data-token-link="org" href="@GitHubAccess.FineGrainedUrl(true, Model.Owner, now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with these filled in</a>. Only the repository is left to pick. It reads everything except packages.</p>
             <ol>
                 <li><b>Resource owner:</b> the organization <span data-fill="owner">@ownerAt</span>. It may have to approve the token before it works. <small>Organization permissions are listed only while the resource owner is the organization.</small></li>
                 <li><b>Repository access:</b> Only select repositories, and pick <span data-fill="repo">@(Model.Repo ?? "this repository")</span>.</li>
-                <li><b>Repository permissions → Actions:</b> Read-only.</li>
+                <li><b>Repository permissions → Contents</b> and <b>→ Actions:</b> Read-only.</li>
                 <li><b>Organization permissions → Plan:</b> Read-only. <small>For the plan and its seats.</small></li>
                 <li><b>Organization permissions → Administration:</b> Read-only. <small>For this month's usage and bill. GitHub shows an organization's plan and bill only to its owners and billing managers, so the token has to be theirs.</small></li>
                 <li><b>Expiration:</b> 7 days or less. Revoke it when you are done.</li>
             </ol>
         </div>
+        <div class="grant-for">
+            <h4>Or a classic token, which also reads packages</h4>
+            <p class="small"><a data-token-link="classic" href="@GitHubAccess.ClassicUrl(now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with the scopes ticked</a>: <code>@string.Join(", ", GitHubAccess.ClassicScopes)</code>, the same as the approval.
+                <small>GitHub does not let a fine-grained token read packages, so this is the token to lend when the packages are what you came for. Classic scopes cannot be held to reading; pick the shortest expiry and revoke it when you are done.</small></p>
+        </div>
     </div>
 
-    <div class="fields@(usage ? " solo" : "")" id="fields">
-        <label class="field" id="user-field" hidden="@usage">User name <span class="muted" style="font-weight:400">(only if your host needs one)</span>
+    <div class="fields solo" id="fields">
+        <label class="field" id="user-field" hidden>User name <span class="muted" style="font-weight:400">(only if your host needs one)</span>
             <input class="input" id="username" name="username" type="text" autocomplete="off" spellcheck="false" maxlength="@RepoIntake.MaxUsername" />
         </label>
         <label class="field">Token
@@ -100,14 +105,14 @@
         <button class="btn quiet" id="access-cancel" type="button">Not now</button>
     </div>
     <ul class="promise" data-when="trace">
-        <li>Used for one clone, and sent only to the repository's own host.</li>
+        <li>Used for one trace. Git gets it only for a private repository, and only that repository's host is sent it. For a GitHub repository it also makes about a dozen read requests to api.github.com, for plan, usage and packages.</li>
         <li>Held in memory. Never written to disk, to a log, or into the report.</li>
-        <li>Discarded the moment the clone finishes. The copy is deleted when the report is ready.</li>
-        <li>The report carries a ledger showing when each of those things happened.</li>
+        <li>Discarded the moment the clone and those requests are done. The copy is deleted when the report is ready.</li>
+        <li>What GitHub answered about plan and usage stays in this host's memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for this browser only. The report carries a ledger of the rest.</li>
     </ul>
     <ul class="promise" data-when="usage">
-        <li>Used for one look: about eight read requests, sent only to api.github.com.</li>
-        <li>Held in memory for those requests and then wiped. Never written to disk, to a log, or into the page.</li>
+        <li>Used for one look: about a dozen read requests, sent only to api.github.com.</li>
+        <li>Held in memory for those requests and then wiped. Never written to disk, to a log, or into the report.</li>
         <li>What GitHub answered is kept in this host's memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for this browser only, and then forgotten.</li>
     </ul>
 </div>

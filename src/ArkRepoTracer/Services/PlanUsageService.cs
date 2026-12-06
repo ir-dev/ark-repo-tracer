@@ -93,6 +93,18 @@ public sealed class PlanUsageService
     /// <summary>Artifacts are listed a hundred at a time; this many pages at most.</summary>
     private const int ArtifactPages = 2;
 
+    /// <summary>
+    /// The most calls one look makes. It holds api.github.com's one-call-a-second line while it runs, so other
+    /// visitors' traces and looks wait behind it: past this, the rest is shown as not asked.
+    /// </summary>
+    public const int MaxCalls = 24;
+
+    /// <summary>
+    /// The part of this host's own allowance a look without access never spends: it is kept for what a trace cannot
+    /// do without (the access check and the CI runs). Below it, a look asks nothing and says to try again later.
+    /// </summary>
+    public const int Reserve = 10;
+
     private readonly ProviderClient _api;
     private readonly HostGate _gate;
     private readonly ILogger<PlanUsageService> _log;
@@ -116,38 +128,10 @@ public sealed class PlanUsageService
     public const string NeedsOrgPlan = "Organization permissions → Plan: Read-only";
     public const string NeedsOrgAdmin = "Organization permissions → Administration: Read-only";
 
-    /// <summary>
-    /// GitHub's form for a fine-grained token, with the grants this page needs already filled in. GitHub cannot pick
-    /// the repository through the link, so "Only select repositories" stays for the visitor to do.
-    /// </summary>
-    /// <remarks>
-    /// The parameters are GitHub's own:
-    /// https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#pre-filling-fine-grained-personal-access-token-details-using-url-parameters
-    /// A personal account's link names no resource owner: GitHub then takes the visitor's own account, the only owner
-    /// under which it lists Plan. The name carries the minute, because GitHub refuses a name a token already has, and a
-    /// visitor who was refused comes back for a second token.
-    /// </remarks>
-    public static string TokenFormUrl(bool organization, string? owner, DateTimeOffset now)
-    {
-        var query = new List<string>
-        {
-            "name=" + Uri.EscapeDataString($"ARK plan and usage {now.UtcDateTime:yyyy-MM-dd HH:mm}"),
-            "description=" + Uri.EscapeDataString("Read-only, for one look at plan and usage in ARK Repo Tracer. Revoke it when you are done."),
-            "expires_in=7",
-            "actions=read",
-        };
-        if (organization)
-        {
-            if (owner is { Length: > 0 }) query.Add("target_name=" + Uri.EscapeDataString(owner));
-            query.Add("organization_plan=read");
-            query.Add("organization_administration=read");
-        }
-        else query.Add("plan=read");
-        return "https://github.com/settings/personal-access-tokens/new?" + string.Join('&', query);
-    }
-
     /// <param name="access">How the credential came: none, token or device. Recorded on the snapshot.</param>
-    public async Task<UsageOutcome> LookAsync(RepoRef repo, RepoCredential? credential, string access, CancellationToken ct)
+    /// <param name="ownerKey">The key the browser that asked holds for this look. A trace chooses it when it is queued,
+    /// because the look is taken later, by the trace itself; otherwise a new one is made.</param>
+    public async Task<UsageOutcome> LookAsync(RepoRef repo, RepoCredential? credential, string access, CancellationToken ct, string? ownerKey = null)
     {
         if (!Supports(repo))
             return new UsageOutcome("blocked", "Plan and usage reads GitHub.com repositories for now. GitLab, Bitbucket and Azure DevOps are on the way.");
@@ -157,10 +141,15 @@ public sealed class PlanUsageService
         RateWindow? rate = null;
         string? scopes = null, expires = null;
 
+        // Once GitHub has said this caller asks too often, the look asks nothing more: the rest is shown as not asked.
+        var stopped = false;
         async Task<ApiAnswer> Call(string pathAndQuery)
         {
+            if (stopped || calls >= MaxCalls) return new ApiAnswer(ApiAnswer.NotAsked, null);
+            if (credential is null && _gate.OwnRemaining("api.github.com") is < Reserve) return new ApiAnswer(ApiAnswer.NotAsked, null);
             var answer = await _api.GitHubAsync(pathAndQuery, credential, ct, Patience);
             if (answer.Status != ApiAnswer.NotAsked) calls++;
+            if (answer.Status == 429 || answer.Status == 403 && answer.Message?.Contains("rate limit", StringComparison.OrdinalIgnoreCase) == true) stopped = true;
             // What GitHub says about the token is kept only for a visitor's token, never for this host's own.
             if (credential is not null)
             {
@@ -185,32 +174,29 @@ public sealed class PlanUsageService
         var owner = repo.Path.Split('/')[0];
 
         // ---- 1. The repository: is it there, whose is it, how big is it ----
-        RepoFacts facts;
+        RepoFacts? seen = null;
         using (var answer = await Call($"/repos/{repo.Path}"))
         {
-            if (!answer.Ok)
-            {
-                if (answer.Status == ApiAnswer.NotAsked) return Busy();
-                if (credential is null)
-                {
-                    // Private or misspelt: GitHub answers the same for both. Whether the owner is a person or an
-                    // organization is public, and decides which access to ask for.
-                    using var who = await Call($"/users/{owner}");
-                    if (who.Status == 404) return new UsageOutcome("blocked", $"GitHub has no account called {owner}. Check the address.");
-                    bool? isOrg = who.Ok ? Str(who.Doc!.RootElement, "type") == "Organization" : null;
-                    return new UsageOutcome("auth", PrivateMessage, OwnerIsOrg: isOrg, Owner: owner);
-                }
+            if (answer.Ok) seen = ReadRepo(answer.Doc!.RootElement, repo.Path);
+            else if (answer.Status == ApiAnswer.NotAsked) return Busy();
+            else if (credential is not null)
                 return answer.Status == 401
                     ? new UsageOutcome("auth", "GitHub did not accept that token. It may have expired or been revoked.", Owner: owner, TokenRefused: true)
                     : new UsageOutcome("auth", "GitHub accepted the token, but it cannot see this repository. Check the name, and that the token's repository access includes it." +
                                                (answer.AcceptedPermissions is { } p ? $" GitHub says it needs: {Permissions(p)}." : ""), Owner: owner, TokenRefused: true);
-            }
-            facts = ReadRepo(answer.Doc!.RootElement, repo.Path);
         }
-        // Without the visitor's access, the call may have gone out with this host's own metadata token. A private
-        // repository seen that way is never shown: to this visitor it is a repository that needs access.
-        if (credential is null && facts.Private)
-            return new UsageOutcome("auth", PrivateMessage, OwnerIsOrg: facts.OwnerIsOrg, Owner: facts.Owner);
+        // Private or misspelt: GitHub answers the same for both. Without the visitor's access the call may have gone
+        // out with this host's own metadata token, and a private repository seen that way is answered exactly as one
+        // GitHub would not show: the same next call, the owner as it was pasted, nothing of what the token saw. Whether
+        // that owner is a person or an organization is public, and decides which access to ask for.
+        if (seen is null || credential is null && seen.Private)
+        {
+            using var who = await Call($"/users/{owner}");
+            if (who.Status == 404) return new UsageOutcome("blocked", $"GitHub has no account called {owner}. Check the address.");
+            bool? isOrg = who.Ok ? Str(who.Doc!.RootElement, "type") == "Organization" : null;
+            return new UsageOutcome("auth", PrivateMessage, OwnerIsOrg: isOrg, Owner: owner);
+        }
+        var facts = seen;
         asks.Add(new Ask("repo", "Repository facts", AskState.Got));
 
         owner = facts.Owner;
@@ -346,7 +332,7 @@ public sealed class PlanUsageService
         return new UsageOutcome("ready", "", new UsageSnapshot
         {
             Id = NewKey(),
-            OwnerKey = NewKey(),
+            OwnerKey = ReportStore.IsValidId(ownerKey) ? ownerKey! : NewKey(),
             Repo = repo,
             At = now,
             Access = credential is null ? "none" : access,
@@ -368,6 +354,17 @@ public sealed class PlanUsageService
         UsageOutcome Busy() => new("blocked", _gate.Resting("api.github.com") is { } until
             ? $"GitHub asked this host to slow down. Try again after {HostGate.Until(until)}."
             : "GitHub did not answer in time, or this host is busy. Try again in a minute.");
+    }
+
+    /// <summary>
+    /// Whether an account is an organization, as GitHub shows anyone: it decides which token form fits. Null when
+    /// GitHub does not say (no such account, or it was busy).
+    /// </summary>
+    public async Task<bool?> OwnerIsOrgAsync(string owner, CancellationToken ct)
+    {
+        if (owner.Length is 0 or > 100 || owner.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) return null;
+        using var who = await _api.GitHubAsync($"/users/{owner}", null, ct, Patience);
+        return who.Ok ? Str(who.Doc!.RootElement, "type") == "Organization" : null;
     }
 
     private const string PrivateMessage =

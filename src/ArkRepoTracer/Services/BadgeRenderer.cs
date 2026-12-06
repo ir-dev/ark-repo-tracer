@@ -105,9 +105,18 @@ public sealed partial class BadgeRenderer
         catch (IOException) { return null; }
     }
 
-    /// <summary>"ARK score: A, 85 out of 100": the alt text of a badge, wherever it is embedded.</summary>
-    public static string Label(ReportCard? card) =>
-        card is null ? "ARK score: not traced" : $"ARK score: {Grade(card)}, {Score(card)} out of 100";
+    /// <summary>
+    /// "ARK score: A, 85 out of 100 (rule book v2)": the alt text of a badge, wherever it is embedded. It names the
+    /// rule book that scored it, and says so when checks could not be measured, so two badges that look alike but were
+    /// scored differently read differently. A report from before rule books had versions says nothing of one.
+    /// </summary>
+    public static string Label(ReportCard? card)
+    {
+        if (card is null) return "ARK score: not traced";
+        var label = $"ARK score: {Grade(card)}, {Score(card)} out of 100";
+        if (card.Rules <= 0) return label;
+        return label + $" (rule book v{card.Rules}" + (card.Unmeasured > 0 ? $"; {Fmt.Count(card.Unmeasured, "check")} not measured)" : ")");
+    }
 
     public BadgeImage Render(ReportCard? card, BadgeOptions options)
     {
@@ -317,7 +326,8 @@ public sealed partial class BadgeRenderer
 
     private static string Title(ReportCard? card) => card is null
         ? "ARK score: not traced. The repository has not been traced here, or its report was deleted."
-        : $"ARK score for {(IsPrivate(card) ? "a private repository" : Clean(card.Name))}: {Grade(card)}, {Score(card)} out of 100. Traced {Fmt.Date(card.GeneratedAt)}.";
+        : $"ARK score for {(IsPrivate(card) ? "a private repository" : Clean(card.Name))}: {Grade(card)}, {Score(card)} out of 100. Traced {Fmt.Date(card.GeneratedAt)}." +
+          (card.Rules > 0 ? $" Rule book v{card.Rules}" + (card.Unmeasured > 0 ? $"; {Fmt.Count(card.Unmeasured, "check")} not measured." : ".") : "");
 
     private static string Tone(ReportCard? card) => card is null ? Muted : Fmt.GradeTone(card.Grade) switch
     {

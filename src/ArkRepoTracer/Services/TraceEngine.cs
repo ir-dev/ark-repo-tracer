@@ -15,6 +15,12 @@ namespace ArkRepoTracer.Services;
 /// never repeated when it fails) and one API call for the recent CI runs. Every commit, diff and file is then
 /// read from the local copy.
 /// </para>
+/// <para>
+/// For a GitHub.com repository a look at plan and usage is taken beside the trace, by <see cref="UsageLookRunner"/>
+/// with its own copy of the access; the trace holds none of it. Before it calls the report ready the trace waits a
+/// little for that look, and then keeps it for the browser that asked for a while longer. Nothing of the look reaches
+/// the report or the ARK score.
+/// </para>
 /// </summary>
 public sealed class TraceEngine
 {
@@ -23,20 +29,25 @@ public sealed class TraceEngine
     private readonly ProviderClient _provider;
     private readonly ReportStore _store;
     private readonly HostGate _gate;
+    private readonly UsageLooks _looks;
     private readonly TracerOptions _options;
     private readonly ILogger<TraceEngine> _log;
+
+    /// <summary>How long a finished trace waits for the look beside it before it calls the report ready.</summary>
+    private static readonly TimeSpan LookWait = TimeSpan.FromSeconds(60);
 
     public static string Version { get; } =
         typeof(TraceEngine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0.0";
 
     public TraceEngine(GitRunner git, WorkspaceManager workspace, ProviderClient provider, ReportStore store, HostGate gate,
-        IOptions<TracerOptions> options, ILogger<TraceEngine> log)
+        UsageLooks looks, IOptions<TracerOptions> options, ILogger<TraceEngine> log)
     {
         _git = git;
         _workspace = workspace;
         _provider = provider;
         _store = store;
         _gate = gate;
+        _looks = looks;
         _options = options.Value;
         _log = log;
     }
@@ -50,6 +61,7 @@ public sealed class TraceEngine
         var repoDir = Path.Combine(dir, "repo.git");
         TraceReport? report = null;
         var hadCredential = job.Credential is not null;
+        if (job.Look is null) job.Skip("usage", UsageLookRunner.NotOffered);
 
         try
         {
@@ -63,13 +75,12 @@ public sealed class TraceEngine
             job.End("clone", $"{Fmt.Bytes(cloneBytes)} received");
             job.Log($"Clone finished: {Fmt.Bytes(cloneBytes)}, every branch and tag.");
 
-            // The provider is asked about CI while the credential still exists; after this it is gone.
+            // The provider is asked about CI while the credential still exists; after this it is gone. A public
+            // repository's runs are read the same way whoever traces it: git was given nothing, and nor is this call.
             var ci = await _provider.GetCiRunsAsync(job.Repo, job.Credential, ct);
-            if (job.Credential is { } credential)
-            {
-                credential.Wipe();
-                job.Log("Credential discarded from memory. The rest of the trace reads the local copy only.");
-            }
+            var lent = job.Credential is { IsWiped: false };
+            job.Credential?.Wipe();
+            if (lent) job.Log("Credential discarded from memory. The rest of the trace reads the local copy only.");
 
             // 2. Every commit.
             job.Begin("history", "Listing commits…");
@@ -101,6 +112,14 @@ public sealed class TraceEngine
             report.Refs = job.Probe.Refs;
             report.EngineVersion = Version;
             report.GeneratedAt = DateTimeOffset.UtcNow;
+            // The look beside the trace is nearly always done by now. A slow one is waited for a little, so the report
+            // opens with it; one slower still lands when it lands, and the report page shows it on the next visit.
+            if (job.Look is { IsCompleted: false } pending)
+            {
+                job.Progress("score", 0, 0, "Waiting a moment for plan and usage…");
+                try { await pending.WaitAsync(LookWait, ct); }
+                catch (TimeoutException) { }
+            }
             job.End("score", $"Grade {report.Score.Grade} · {report.Score.Overall}/100");
         }
         catch (OperationCanceledException)
@@ -151,6 +170,8 @@ public sealed class TraceEngine
                 job.Report = await _store.SaveAsync(report, job.Id, job.OwnerKey);
                 job.ReportFolder = job.Report.Folder;
                 job.State = TraceState.Done;
+                // The browser that started the trace finds its look beside the report for a while yet.
+                _looks.Touch(job.LookId);
             }
             catch (Exception ex)
             {

@@ -77,23 +77,174 @@ public sealed class ScoreCard
     public string ConfidenceNote { get; set; } = "";
     public List<Dimension> Dimensions { get; set; } = [];
     public List<ActionItem> Actions { get; set; } = [];
+
+    /// <summary>The version of the rule book (Analysis/ScoreRuleBook.cs) that scored this report. 0: a report from before there was one.</summary>
+    public int RuleBook { get; set; }
+    /// <summary>The weighted mean before rounding and the cap, to two decimal places.</summary>
+    public double RawOverall { get; set; }
+    /// <summary>The live-credential cap held the overall score down.</summary>
+    public bool Capped { get; set; }
+    /// <summary>Checks that applied to this repository, measured or not. Notes and checks that did not apply are not counted.</summary>
+    public int Checks { get; set; }
+    public int Measured { get; set; }
+    /// <summary>Checks that applied but could not be measured. Each took nothing and gave nothing.</summary>
+    public List<UnmeasuredCheck> Unmeasured { get; set; } = [];
+    /// <summary>Every figure the rules read, as measured, so the report can be scored again. Null in a report from before the rule book.</summary>
+    public ScoreInputs? Inputs { get; set; }
 }
 
 public sealed class Dimension
 {
     public string Key { get; set; } = "";
     public string Name { get; set; } = "";
+    /// <summary>The nominal weight from the rule book; 0 for Testing when there is too little code to judge it.</summary>
     public int Weight { get; set; }
     public int Score { get; set; }
     public string Grade { get; set; } = "";
     public string Summary { get; set; } = "";
+    /// <summary>What the report shows: the rules that said something, in the order they were applied.</summary>
     public List<Factor> Factors { get; set; } = [];
+
+    /// <summary>100 minus the points lost, scaled up by the coverage rule when a check was not measured; before clamping, to two decimal places.</summary>
+    public double RawScore { get; set; }
+    /// <summary>The share of the dimension's point budget that was measured, 0 to 1.</summary>
+    public double Coverage { get; set; }
+    /// <summary>The weight after the coverage rule: nominal × coverage, or 0 below the coverage floor.</summary>
+    public double Effective { get; set; }
+    /// <summary>Effective weight over the sum of all effective weights, 0 to 1. 0 in a report from before the rule book.</summary>
+    public double Share { get; set; }
+    /// <summary>Below the coverage floor: too little was measured to score the dimension at all.</summary>
+    public bool NotMeasured { get; set; }
+    /// <summary>One outcome for every rule of the dimension, in rule-book order: what each rule read and did.</summary>
+    public List<RuleOutcome> Rules { get; set; } = [];
 }
 
 /// <param name="Tone">good | warn | bad | neutral</param>
-public sealed record Factor(string Label, string Value, int Points, string Tone);
+/// <param name="Rule">The id of the rule in the rule book that produced it. Null in a report from before the rule book.</param>
+/// <param name="Band">The band the value fell in, e.g. "&gt; 30% → −15". Null in a report from before the rule book.</param>
+public sealed record Factor(string Label, string Value, int Points, string Tone, string? Rule = null, string? Band = null);
+
+/// <summary>A check that applied but could not be measured, and why. It moved nothing.</summary>
+public sealed record UnmeasuredCheck(string Rule, string Label, string Reason);
+
+/// <summary>What one rule did for one report.</summary>
+/// <param name="State">measured | not-applicable | not-measured</param>
+/// <param name="Points">Points the rule took, 0 or more.</param>
+/// <param name="Value">The value it read, as shown. Null when it read nothing.</param>
+/// <param name="Band">The band the value fell in. Null when no band matched or nothing was read.</param>
+/// <param name="Reason">Why it did not apply, why it was not measured, or what part of the history it read.</param>
+public sealed record RuleOutcome(string Rule, string State, int Points, string? Value, string? Band, string? Reason);
 
 public sealed record ActionItem(int Priority, string Dimension, string Title, string Why);
+
+/// <summary>
+/// Every figure a rule of the ARK score reads, as measured from the clone and the host's public facts. Stored with the
+/// report, so anyone can score it again with <c>ScoreRuleBook.Score</c>. Nothing here depends on what a visitor lent.
+/// </summary>
+public sealed record ScoreInputs
+{
+    // ---- the repository as a whole ----
+    /// <summary>The repository is on GitHub, which refuses a push with a file over 100 MiB: a limit the host sets.</summary>
+    public bool OnGitHub { get; init; }
+    public int Commits { get; init; }
+    /// <summary>Non-merge commits by people (bots left out).</summary>
+    public int HumanCommits { get; init; }
+    /// <summary>People, after folding name and e-mail variants together; bots left out.</summary>
+    public int People { get; init; }
+    public int CodeFiles { get; init; }
+    /// <summary>Lines of source and test code at HEAD, in thousands.</summary>
+    public double Kloc { get; init; }
+    public int AgeDays { get; init; }
+
+    // ---- security ----
+    public int LiveCredentials { get; init; }
+    public int LivePossibleCredentials { get; init; }
+    public int BuriedCredentials { get; init; }
+    public int BuriedPossibleCredentials { get; init; }
+    public int CredentialsInTests { get; init; }
+    public int CredentialsFound { get; init; }
+    public bool SecretScanPartial { get; init; }
+    public int CommitsScanned { get; init; }
+    public int CredentialFilesAtHead { get; init; }
+    public int CredentialFilesInHistory { get; init; }
+    public int CredentialFixtures { get; init; }
+    public double SignedPct { get; init; }
+    public bool HasSecurityPolicy { get; init; }
+    public bool HasDependencyBot { get; init; }
+    public int DependencyManifests { get; init; }
+
+    // ---- reliability ----
+    public double RevertPct { get; init; }
+    public double FixPct { get; init; }
+    public double QuickCorrectionPct { get; init; }
+    public int ConflictMarkersAtHead { get; init; }
+    public int ConflictMarkerCommits { get; init; }
+    public IReadOnlyList<string> CiSystems { get; init; } = [];
+    public bool CiRunsRead { get; init; }
+    /// <summary>Why the runs were not read, when they were not: the reason given for "CI success" not being measured.</summary>
+    public string? CiRunsNote { get; init; }
+    public double CiSuccessPct { get; init; }
+    public int CiRuns { get; init; }
+
+    // ---- maintainability ----
+    public double GiantCommitPct { get; init; }
+    public int MedianCommitLines { get; init; }
+    public double DebtPerKloc { get; init; }
+    public int SuppressionsAtHead { get; init; }
+    public double ReworkPct { get; init; }
+    public string? LargestFile { get; init; }
+    public int LargestFileLines { get; init; }
+    public int CrossModulePairs { get; init; }
+    public int JunkFiles { get; init; }
+
+    // ---- team resilience ----
+    public int BusFactor { get; init; }
+    public string? BusFactorFirst { get; init; }
+    public double TopContributorPct { get; init; }
+    public double OrphanedPct { get; init; }
+    public int Active90 { get; init; }
+    public double OneAndDonePct { get; init; }
+    public int Newcomers12Months { get; init; }
+
+    // ---- vitality ----
+    public int DaysSinceLastCommit { get; init; }
+    public int Last6Months { get; init; }
+    public int Prev6Months { get; init; }
+    public double TrendPct { get; init; }
+    public int Tags { get; init; }
+    public int? DaysSinceLastTag { get; init; }
+    public int UnreleasedCommits { get; init; }
+    public double? MedianDaysBetweenTags { get; init; }
+    public bool Archived { get; init; }
+
+    // ---- craft ----
+    public int MessageScore { get; init; }
+    public double VaguePct { get; init; }
+    public int ChecklistPct { get; init; }
+    public IReadOnlyList<string> ChecklistMissing { get; init; } = [];
+    public double PullRequestPct { get; init; }
+    public int StaleBranches { get; init; }
+    public double ConventionalPct { get; init; }
+    public int AiCommits { get; init; }
+    public double AiCommitPct { get; init; }
+
+    // ---- testing ----
+    public int TestFiles { get; init; }
+    public double TestLinePct { get; init; }
+    public double CodeCommitsWithTestsPct { get; init; }
+    public int SkippedTests { get; init; }
+
+    // ---- footprint ----
+    /// <summary>The clone's packed size (git count-objects -v, size-pack), in KiB.</summary>
+    public long PackSizeKb { get; init; }
+    /// <summary>Uncompressed bytes of blob versions whose path is gone from HEAD, among the 300 largest of 100 KB or more.</summary>
+    public long HistoryOnlyBytes { get; init; }
+    /// <summary>Files at HEAD of 50 MiB or more.</summary>
+    public int LargeFilesAtHead { get; init; }
+    public string? LargestFileAtHead { get; init; }
+    public long LargestFileAtHeadBytes { get; init; }
+    public bool UsesLfs { get; init; }
+}
 
 // ---------- Overview ----------
 
@@ -437,6 +588,9 @@ public sealed class CiSignals
     public List<string> Systems { get; set; } = [];
     public bool RunsAvailable { get; set; }
     public string Note { get; set; } = "";
+    /// <summary>Why the runs were not read, in a few words (the host answered with none, did not answer, or the CI is
+    /// one the tracer does not read). Shown as the reason the "CI success" rule was not measured.</summary>
+    public string? Unread { get; set; }
     public int Runs { get; set; }
     public double SuccessPct { get; set; }
     public double FailurePct { get; set; }

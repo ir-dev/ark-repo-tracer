@@ -66,10 +66,11 @@ public class GitHubWebFlowTests
     }
 
     [Theory]
-    [InlineData(Purpose.Trace, GitHubDeviceFlow.TraceScope)]
-    [InlineData(Purpose.Usage, GitHubDeviceFlow.UsageScope)]
-    public void The_visitor_is_sent_to_github_with_the_scopes_of_one_road_and_nothing_of_the_secret(Purpose purpose, string scope)
+    [InlineData(Purpose.Trace)]
+    [InlineData(Purpose.Usage)]
+    public void The_visitor_is_sent_to_github_for_the_one_access_and_nothing_of_the_secret(Purpose purpose)
     {
+        var scope = GitHubAccess.Scopes;
         var rig = Make();
 
         var start = rig.Flow.Begin(purpose, "owner/repo", Callback)!;

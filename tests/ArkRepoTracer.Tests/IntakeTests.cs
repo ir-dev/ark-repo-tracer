@@ -60,10 +60,40 @@ public class IntakeTests
     }
 
     [Fact]
-    public void Each_road_asks_github_for_its_own_scopes()
+    public void One_access_asks_github_for_everything_a_trace_reads_and_nothing_that_writes_more()
     {
-        Assert.Equal(GitHubDeviceFlow.TraceScope, GitHubDeviceFlow.ScopeFor(Purpose.Trace));
-        Assert.Equal(GitHubDeviceFlow.UsageScope, GitHubDeviceFlow.ScopeFor(Purpose.Usage));
+        var scopes = GitHubAccess.Scopes.Split(' ');
+        Assert.Equal(["repo", "user", "read:org", "read:packages"], scopes);
+        Assert.Equal(scopes.Order(), GitHubAccess.ClassicScopes.Order());
+        Assert.DoesNotContain(scopes, s => s.StartsWith("write:", StringComparison.Ordinal) || s.StartsWith("delete", StringComparison.Ordinal) || s.StartsWith("admin:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_public_repository_is_cloned_with_nothing_and_its_plan_and_usage_read_with_what_was_lent()
+    {
+        var lent = new RepoCredential(null, Fake.GitHubToken(3));
+
+        var publicGitHub = AccessPlan.For(isPublic: true, lent, gitHubLook: true);
+        Assert.Null(publicGitHub.Git);                // git never sees a token for a public repository
+        Assert.Same(lent, publicGitHub.Api);          // the owner's plan, bill and packages are what it was lent for
+        Assert.True(publicGitHub.Look);
+
+        var privateGitHub = AccessPlan.For(isPublic: false, lent, gitHubLook: true);
+        Assert.Same(lent, privateGitHub.Git);
+        Assert.Same(lent, privateGitHub.Api);
+
+        var otherHost = AccessPlan.For(isPublic: false, lent, gitHubLook: false);
+        Assert.Same(lent, otherHost.Git);
+        Assert.Null(otherHost.Api);                   // a token for another host never reaches GitHub's API
+        Assert.False(otherHost.Look);
+
+        var publicElsewhere = AccessPlan.For(isPublic: true, lent, gitHubLook: false);
+        Assert.Null(publicElsewhere.Git);
+        Assert.Null(publicElsewhere.Api);             // held by nothing: the intake wipes it
+
+        var nothingLent = AccessPlan.For(isPublic: true, null, gitHubLook: true);
+        Assert.Null(nothingLent.Api);
+        Assert.True(nothingLent.Look);                // without access, everything anyone may read is still read
     }
 
     [Fact]

@@ -15,7 +15,7 @@ public class TraceEngineTests(FixtureRepo fx) : IClassFixture<FixtureRepo>
             throw new InvalidOperationException("A trace of a local repository must not call anyone.");
     }
 
-    private sealed record Rig(TraceEngine Engine, ReportStore Store, WorkspaceManager Workspace, string Work, string Data);
+    private sealed record Rig(TraceEngine Engine, ReportStore Store, WorkspaceManager Workspace, string Work, string Data, UsageLooks Looks, PlanUsageService Usage);
 
     private Rig Build(string name)
     {
@@ -29,7 +29,61 @@ public class TraceEngineTests(FixtureRepo fx) : IClassFixture<FixtureRepo>
         var provider = new ProviderClient(new HttpClient(new NoNetwork()), Options.Create(new GitHubOptions()), gate,
             new MemoryCache(new MemoryCacheOptions()), NullLogger<ProviderClient>.Instance);
         var store = new ReportStore(data, options.Value, 30, NullLogger<ReportStore>.Instance);
-        return new Rig(new TraceEngine(git, workspace, provider, store, gate, options, NullLogger<TraceEngine>.Instance), store, workspace, work, data);
+        var usage = new PlanUsageService(provider, gate, NullLogger<PlanUsageService>.Instance);
+        var looks = new UsageLooks(new MemoryCache(new MemoryCacheOptions()));
+        return new Rig(new TraceEngine(git, workspace, provider, store, gate, looks, options, NullLogger<TraceEngine>.Instance), store, workspace, work, data, looks, usage);
+    }
+
+    [Fact]
+    public async Task The_credential_a_trace_was_lent_is_wiped_when_it_ends()
+    {
+        var rig = Build("wiped");
+        var lent = new RepoCredential(null, Fake.GitHubToken(17));
+        var job = new TraceJob
+        {
+            Repo = new RepoReferenceParser(allowLocal: true).Parse(fx.Dir).Repo!,
+            Probe = new AccessProbe { State = AccessState.Public, Message = "", DefaultBranch = "main", Refs = "refs-of-the-fixture" },
+            Credential = lent,
+            AccessMode = "token",
+        };
+
+        await rig.Engine.RunAsync(job, default);
+
+        Assert.Equal(TraceState.Done, job.State);
+        Assert.True(lent.IsWiped);
+        Assert.Contains(job.Ledger, e => e.Text.StartsWith("Credential discarded from memory"));
+    }
+
+    [Fact]
+    public async Task A_look_beside_a_trace_wipes_its_own_copy_of_the_access_and_never_fails_the_trace()
+    {
+        var rig = Build("look");
+        var lent = new RepoCredential(null, Fake.GitHubToken(18));
+        var copy = lent.Copy()!;
+        var runner = new UsageLookRunner(rig.Usage, rig.Looks, new Lifetime(), NullLogger<UsageLookRunner>.Instance);
+        var github = new RepoReferenceParser().Parse("octocat/hello-world").Repo!;
+        var job = Job();
+
+        // The provider refuses to call anyone, so the look fails half way: the copy goes all the same, the original
+        // (git's, for a private repository) is untouched, and the trace finishes as if nothing happened.
+        job.Look = runner.Start(github, copy, "token", GitHubGrants.NewHandle(), job);
+        await rig.Engine.RunAsync(job, default);
+        await job.Look;
+
+        Assert.Equal(TraceState.Done, job.State);
+        Assert.True(copy.IsWiped);
+        Assert.False(lent.IsWiped);
+        Assert.Null(job.LookId);
+        Assert.Equal("done", job.Phase("usage").State);
+        Assert.Equal(UsageLookRunner.NotRead, job.Phase("usage").Detail);   // a neutral sentence: anyone watching may read it
+    }
+
+    private sealed class Lifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
     }
 
     private TraceJob Job(string mode = "public", string? repoId = null) => new()
@@ -55,6 +109,7 @@ public class TraceEngineTests(FixtureRepo fx) : IClassFixture<FixtureRepo>
         Assert.Empty(Clones(rig.Work));                                                   // the clone is gone…
         Assert.Contains(job.Ledger, e => e.Text.Contains("nothing of it is left"));       // …and the report says it was checked
         Assert.Equal("done", job.Phase("wipe").State);
+        Assert.Equal("skipped", job.Phase("usage").State);                               // plan and usage: GitHub.com only, and nobody was called
 
         var card = rig.Store.Latest("local/repo")!;
         Assert.Equal(job.ReportFolder, card.Folder);

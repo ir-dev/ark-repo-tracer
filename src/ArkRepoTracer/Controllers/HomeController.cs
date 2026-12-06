@@ -1,3 +1,5 @@
+using System.Text.Json;
+using ArkRepoTracer.Analysis;
 using ArkRepoTracer.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -45,6 +47,15 @@ public sealed class HomeController : Controller
     /// <summary>The rule book behind the AI contribution section, rendered straight from AiContributionService.</summary>
     [HttpGet("/method/ai")]
     public IActionResult AiMethod() => View();
+
+    /// <summary>The rule book behind the ARK score, rendered straight from ScoreRuleBook, with a worked example scored live.</summary>
+    [HttpGet("/method/score")]
+    public IActionResult ScoreMethod() => View();
+
+    /// <summary>The same rule book as data, serialised the way reports are.</summary>
+    [HttpGet("/method/score.json")]
+    public IActionResult ScoreMethodJson() =>
+        Content(ScoreRuleBook.Json(new JsonSerializerOptions(ReportStore.Json) { WriteIndented = true }), "application/json; charset=utf-8");
 
     [Route("/error/{status:int?}")]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]

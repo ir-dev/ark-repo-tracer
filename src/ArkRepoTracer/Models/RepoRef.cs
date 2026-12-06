@@ -37,20 +37,65 @@ public sealed record RepoRef
 }
 
 /// <summary>A credential the visitor lent for one trace. Held in memory only; never logged or stored.</summary>
+/// <summary>
+/// The holders of one secret: a credential and its copies (<see cref="RepoCredential.Copy"/>). When the last of them
+/// is wiped, the secret is handed to <paramref name="onLastRelease"/> once, which revokes it where it was issued.
+/// </summary>
+public sealed class CredentialLease(Action<string> onLastRelease)
+{
+    private int _holders = 1;
+
+    internal void Add() => Interlocked.Increment(ref _holders);
+
+    internal void Release(string secret)
+    {
+        if (Interlocked.Decrement(ref _holders) == 0) onLastRelease(secret);
+    }
+}
+
 public sealed class RepoCredential
 {
     public string? Username { get; }
+    // Read and wiped from different threads (a request, a trace, a look): every read takes it once.
     private string? _secret;
+    private readonly CredentialLease? _lease;
 
-    public RepoCredential(string? username, string secret)
+    public RepoCredential(string? username, string secret, CredentialLease? lease = null)
     {
         Username = string.IsNullOrWhiteSpace(username) ? null : username.Trim();
         _secret = secret;
+        _lease = lease;
     }
 
-    public string Secret => _secret ?? throw new InvalidOperationException("The credential has already been wiped.");
-    public bool IsWiped => _secret is null;
-    public void Wipe() => _secret = null;
+    public string Secret => Volatile.Read(ref _secret) ?? throw new InvalidOperationException("The credential has already been wiped.");
+    public bool IsWiped => Volatile.Read(ref _secret) is null;
+
+    /// <summary>Whether the secret is revoked where it was issued once every holder has wiped it.</summary>
+    public bool Revokes => _lease is not null;
+
+    /// <summary>Forgets the secret. The last holder of a leased secret to do so has it revoked.</summary>
+    public void Wipe()
+    {
+        if (Interlocked.Exchange(ref _secret, null) is { } secret) _lease?.Release(secret);
+    }
+
+    /// <summary>The secret, read once: false when the credential has been wiped, even a moment ago.</summary>
+    public bool TryGetSecret([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? secret)
+    {
+        secret = Volatile.Read(ref _secret);
+        return secret is not null;
+    }
+
+    /// <summary>
+    /// A second holder of the same secret, for a use that ends on its own clock (the look at plan and usage beside a
+    /// trace), so each holder wipes its own copy and neither can wipe it from under the other. Null once wiped.
+    /// </summary>
+    public RepoCredential? Copy()
+    {
+        if (!TryGetSecret(out var secret)) return null;
+        _lease?.Add();
+        return new RepoCredential(Username, secret, _lease);
+    }
 
     public override string ToString() => "RepoCredential(***)";
 }

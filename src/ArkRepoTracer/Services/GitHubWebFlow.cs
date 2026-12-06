@@ -14,7 +14,8 @@ public sealed record WebStart(string Url, string Nonce);
 /// <param name="Outcome">approved | denied | expired | failed</param>
 /// <param name="Input">The repository the visitor had asked about, when the return could be matched to its start.</param>
 /// <param name="Handle">For "approved": the handle of the grant. Never the token.</param>
-public sealed record WebReturn(string Outcome, Purpose Purpose = Purpose.Trace, string? Input = null, string? Handle = null);
+/// <param name="Back">The page the visitor left from, when it was not the home page (a report). A path on this host.</param>
+public sealed record WebReturn(string Outcome, Purpose Purpose = Purpose.Trace, string? Input = null, string? Handle = null, string? Back = null);
 
 /// <summary>
 /// "Authorize with GitHub" in one click: GitHub's OAuth web flow (authorization code, with PKCE). The visitor is sent
@@ -48,7 +49,7 @@ public sealed class GitHubWebFlow
 
     public bool Enabled => _options.RedirectFlow;
 
-    private sealed record Pending(Purpose Purpose, string Input, string Verifier, string Nonce, string RedirectUri);
+    private sealed record Pending(Purpose Purpose, string Input, string Verifier, string Nonce, string RedirectUri, string? Back);
 
     private static string Random(int bytes) => Convert.ToHexString(RandomNumberGenerator.GetBytes(bytes)).ToLowerInvariant();
 
@@ -60,20 +61,21 @@ public sealed class GitHubWebFlow
     /// </summary>
     /// <param name="input">A credential-free reference to the repository (<see cref="RepoIntake.Reference"/>).</param>
     /// <param name="redirectUri">This host's own address of <see cref="CallbackPath"/>, as registered on the OAuth app.</param>
-    public WebStart? Begin(Purpose purpose, string input, string redirectUri)
+    /// <param name="back">The page to return to when it is not the home page; the caller has checked it is local.</param>
+    public WebStart? Begin(Purpose purpose, string input, string redirectUri, string? back = null)
     {
         if (!Enabled) return null;
         var state = Random(16);
         var nonce = Random(16);
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
         var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        _cache.Set("ghweb:" + state, new Pending(purpose, input, verifier, nonce, redirectUri), Wait);
+        _cache.Set("ghweb:" + state, new Pending(purpose, input, verifier, nonce, redirectUri, back), Wait);
 
         var query = new Dictionary<string, string>
         {
             ["client_id"] = _options.OAuthClientId,
             ["redirect_uri"] = redirectUri,
-            ["scope"] = GitHubDeviceFlow.ScopeFor(purpose),
+            ["scope"] = GitHubAccess.Scopes,
             ["state"] = state,
             ["code_challenge"] = challenge,
             ["code_challenge_method"] = "S256",
@@ -94,8 +96,8 @@ public sealed class GitHubWebFlow
         if (nonce is null || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(nonce), Encoding.ASCII.GetBytes(pending.Nonce)))
             return new WebReturn("expired");
 
-        if (!string.IsNullOrEmpty(error)) return new WebReturn(error == "access_denied" ? "denied" : "failed", pending.Purpose, pending.Input);
-        if (code is not { Length: > 0 and <= 512 }) return new WebReturn("failed", pending.Purpose, pending.Input);
+        if (!string.IsNullOrEmpty(error)) return new WebReturn(error == "access_denied" ? "denied" : "failed", pending.Purpose, pending.Input, Back: pending.Back);
+        if (code is not { Length: > 0 and <= 512 }) return new WebReturn("failed", pending.Purpose, pending.Input, Back: pending.Back);
 
         using var response = await _http.PostAsync($"{_options.WebBase}/login/oauth/access_token", new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -105,13 +107,13 @@ public sealed class GitHubWebFlow
             ["redirect_uri"] = pending.RedirectUri,
             ["code_verifier"] = pending.Verifier,
         }), ct);
-        if (!response.IsSuccessStatusCode) return new WebReturn("failed", pending.Purpose, pending.Input);
+        if (!response.IsSuccessStatusCode) return new WebReturn("failed", pending.Purpose, pending.Input, Back: pending.Back);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         if (!doc.RootElement.TryGetProperty("access_token", out var token) || token.GetString() is not { Length: > 0 } value)
-            return new WebReturn("failed", pending.Purpose, pending.Input);
+            return new WebReturn("failed", pending.Purpose, pending.Input, Back: pending.Back);
 
         var handle = GitHubGrants.NewHandle();
-        _grants.Put(handle, new RepoCredential(null, value), new ResumePoint(pending.Purpose, pending.Input));
-        return new WebReturn("approved", pending.Purpose, pending.Input, handle);
+        _grants.Put(handle, new RepoCredential(null, value), new ResumePoint(pending.Purpose, pending.Input, pending.Back), _options.OAuthClientId);
+        return new WebReturn("approved", pending.Purpose, pending.Input, handle, pending.Back);
     }
 }

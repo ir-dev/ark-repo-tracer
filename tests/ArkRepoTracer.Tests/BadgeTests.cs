@@ -263,4 +263,17 @@ public class BadgeTests
         Assert.Contains("""/\/ark-badge\.js(?:[?#].*)?$/, "")""", script);
         Assert.DoesNotContain("/report/", script);
     }
+
+    [Fact]
+    public void A_badge_names_the_rule_book_that_scored_it_and_any_checks_it_could_not_measure()
+    {
+        var at = new DateTimeOffset(2026, 12, 6, 9, 0, 0, TimeSpan.Zero);
+        var v2 = new ReportCard("github/acme/app", "20261206-090000-00001", "acme/app", "GitHub", false, "A", 85, 120, 4, at) { Rules = 2 };
+        var partial = v2 with { Unmeasured = 2 };
+        var v1 = v2 with { Rules = 0 };
+
+        Assert.Equal("ARK score: A, 85 out of 100 (rule book v2)", BadgeRenderer.Label(v2));
+        Assert.Equal("ARK score: A, 85 out of 100 (rule book v2; 2 checks not measured)", BadgeRenderer.Label(partial));
+        Assert.Equal("ARK score: A, 85 out of 100", BadgeRenderer.Label(v1));        // scored before rule books had versions
+    }
 }

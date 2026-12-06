@@ -1,0 +1,111 @@
+@model ReportViewModel
+@* Plan and usage, beside the report and never part of it, nor of its ARK score. The browser that read them (with access
+   lent, or without) sees its own look for a few minutes; everyone else, and that browser later, sees why they are not
+   available and who could show them. Kept out of print, the downloads and the fix plan: they are not the report. *@
+@{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var r = Model.Report;
+    var u = Model.Usage;
+    var here = (Context.Request.PathBase + Context.Request.Path).Value;
+    var owner = r.Repo.Name.Split('/')[0];
+    var s = u?.Snapshot;
+    var lockedAccount = u is not null && u.Account.Any(g => g.Tone == Tone.Locked);
+    var isOrg = s?.Facts.OwnerIsOrg;
+    var whose = isOrg == true ? $"the organization @{owner}" : $"@{owner}";
+    var whoCanShow = isOrg == true
+        ? $"an owner or billing manager of @{owner}"
+        : $"@{owner} themselves";
+    var access = new AccessPanelModel(Purpose.Usage, Model.Approval, Open: false, OwnerIsOrg: isOrg, Owner: s?.Facts.Owner ?? owner,
+        Repo: s?.Facts.FullName ?? r.Repo.Name, Title: s is { Lent: true } ? "Read again with more access" : "Lend read access for one look", GitHub: true);
+}
+<section class="section" id="usage">
+    <header>
+        <h2>Plan and usage</h2>
+        <p>Where the account that owns <b>@r.Repo.Name</b> stands on its GitHub plan this month (Actions minutes, storage, packages, Git LFS and the bill) beside what the repository itself keeps in Actions. They belong to the account, not to the repository: they are never stored with a report, and never part of the ARK score.</p>
+    </header>
+
+    @if (!Model.UsageSupported)
+    {
+        <div class="note plain"><div><p>Plan and usage are not offered for @r.Repo.Provider repositories yet. The report and its ARK score are complete without them.</p></div></div>
+    }
+    else
+    {
+        @if (u is null)
+        {
+            <div class="card tone warn verdict-card">
+                <div class="verdict-row">
+                    <span class="status-icon locked">@UsageIcons.Lock</span>
+                    <p class="verdict">Plan and usage: not available without access.</p>
+                </div>
+                <p style="margin-top:10px">GitHub shows an account's plan, bill and packages only to the account itself (for an organization, only to its owners and billing managers). So only access lent by @whoCanShow can show them here: which plan @whose is on and what it includes, this month's Actions minutes, storage and Git LFS against it, the bill, and the packages, with which of them take up the storage and every way to free the room.</p>
+                <p style="margin-top:8px">Without access you can still read what GitHub shows anyone about this repository: its Actions cache, artifacts and runs this month.</p>
+                <p class="muted small" style="margin-top:8px">Read here earlier? A look is kept in this host's memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for the browser that asked, and then forgotten. Lend access again to refresh it.</p>
+                <p class="actions" style="margin-top:12px">
+                    <button class="btn small" type="button" data-open-access>Lend access and read them</button>
+                    <button class="btn quiet small" type="submit" form="intake">Read what anyone may see</button>
+                </p>
+            </div>
+        }
+        else
+        {
+            var tone = UsageIcons.Css(u.VerdictTone);
+            var until = Model.UsageUntil ?? s!.At + UsageLooks.Keep;
+            <div class="note plain">
+                <div>
+                    <p><b>Visible only to you until @until.UtcDateTime.ToString("HH:mm", inv) UTC.</b> Not part of this report or its score: anyone else opening this address sees none of it, and it is left out of print and the downloads.</p>
+                    <p class="muted small" style="margin-top:4px">
+                        Read at @s!.At.UtcDateTime.ToString("HH:mm", inv) UTC @(s.Lent ? (s.Access == "device" ? "with your approval on GitHub" : "with the token you lent") : "without access") ·
+                        <span class="chip @(u.Picked is not null ? "fair" : u.Plan is null ? "warn" : "good")">@u.PlanName</span>
+                    </p>
+                </div>
+            </div>
+            <div class="card verdict-card" style="margin-top:10px">
+                <div class="verdict-row">
+                    <span class="status-icon @tone">@UsageIcons.Of(u.VerdictTone)</span>
+                    <p class="verdict">@u.Verdict</p>
+                </div>
+            </div>
+            <partial name="~/Views/Usage/_PlanHealth.cshtml" model="u.Health" />
+
+            <h3 style="margin-top:18px">This month, against the plan</h3>
+            <div class="grid g3 gauges" style="margin-top:10px">
+                @foreach (var g in u.Account)
+                {
+                    <partial name="~/Views/Usage/_Gauge.cshtml" model="g" />
+                }
+            </div>
+
+            <h3 style="margin-top:18px">This repository</h3>
+            <div class="grid g3 gauges" style="margin-top:10px">
+                @foreach (var g in u.Repository)
+                {
+                    <partial name="~/Views/Usage/_Gauge.cshtml" model="g" />
+                }
+            </div>
+
+            <p class="actions" style="margin-top:16px">
+                <a class="btn quiet small" href="~/usage/@s.Id">Everything on its own page: the plans side by side, the limits, the bill line by line</a>
+                @if (!s.Lent || lockedAccount)
+                {
+                    <button class="btn small" type="button" data-open-access>@(s.Lent ? "Read again with more access" : "Lend access to see the rest")</button>
+                }
+                else
+                {
+                    <button class="btn quiet small" type="button" data-open-access>Read again</button>
+                }
+                <button class="btn quiet small" type="submit" form="forget-look">Forget this look now</button>
+            </p>
+            <form id="forget-look" method="post" action="~/usage/@s.Id/forget" hidden>
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="back" value="@here" />
+            </form>
+        }
+
+        @* The same form as the home page, with the repository known: it reads plan and usage again and comes back here. *@
+        <form id="intake" class="look-form" data-purpose="usage" data-back="@here" data-resume="@(Model.UsageResume ? "1" : null)" autocomplete="off" novalidate>
+            <input type="hidden" id="repo" name="input" value="@(s?.Facts.FullName ?? r.Repo.Name)" />
+            <partial name="~/Views/Shared/_Access.cshtml" model="access" />
+            <div class="read" id="read" aria-live="polite"></div>
+        </form>
+    }
+</section>

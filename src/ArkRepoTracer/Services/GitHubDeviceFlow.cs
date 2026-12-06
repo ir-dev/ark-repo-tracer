@@ -39,26 +39,17 @@ public sealed class GitHubDeviceFlow
 
     private sealed record Pending(string DeviceCode, DateTimeOffset NextPoll, int Interval);
 
-    /// <summary>What a trace asks for: reading a repository. GitHub has no narrower scope for a private one.</summary>
-    public const string TraceScope = "repo";
-
     /// <summary>
-    /// What the plan and usage page asks for: the repository's Actions data (<c>repo</c>), a personal account's plan
-    /// and bill (<c>user</c>), and an organization's plan (<c>read:org</c>). Classic scopes are coarse; the page offers a
-    /// fine-grained token for anyone who wants to grant only reading.
+    /// Starts an approval by a typed code. It asks GitHub for <see cref="GitHubAccess.Scopes"/>, the one access a
+    /// trace reads everything with; nothing a page sends can widen or change it.
     /// </summary>
-    public const string UsageScope = "repo user read:org";
-
-    /// <summary>The scopes one purpose asks for: no more than its destination reads.</summary>
-    public static string ScopeFor(Purpose purpose) => purpose == Purpose.Usage ? UsageScope : TraceScope;
-
-    public async Task<DeviceStart?> StartAsync(CancellationToken ct, string scope = TraceScope)
+    public async Task<DeviceStart?> StartAsync(CancellationToken ct)
     {
         if (!Enabled) return null;
         using var response = await _http.PostAsync($"{_options.WebBase}/login/device/code", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["client_id"] = _options.DeviceFlowClientId,
-            ["scope"] = scope is TraceScope or UsageScope ? scope : TraceScope,
+            ["scope"] = GitHubAccess.Scopes,
         }), ct);
         if (!response.IsSuccessStatusCode) return null;
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
@@ -93,7 +84,7 @@ public sealed class GitHubDeviceFlow
         {
             _cache.Remove("device:" + handle);
             // A few minutes to use it; the grant is taken (and removed) the moment a trace or a look uses it.
-            _grants.Put(handle, new RepoCredential(null, value));
+            _grants.Put(handle, new RepoCredential(null, value), clientId: _options.DeviceFlowClientId);
             return new DevicePoll("granted");
         }
         var error = root.TryGetProperty("error", out var err) ? err.GetString() : null;

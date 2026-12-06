@@ -2,12 +2,16 @@ using ArkRepoTracer.Models;
 
 namespace ArkRepoTracer.Services;
 
-/// <summary>Where an intake ends: a trace of the history, which gives the ARK score, or a look at plan and usage.</summary>
+/// <summary>
+/// Where an intake ends. A trace reads everything at once: the whole history, which gives the ARK score, and, for a
+/// GitHub repository, the owner's plan and usage beside it. A look reads plan and usage alone: it is how a report page
+/// reads them again, with access lent, without tracing the history a second time.
+/// </summary>
 public enum Purpose { Trace, Usage }
 
 public static class Purposes
 {
-    /// <summary>The purpose a form names. Anything else is a trace, which is what the home page is for.</summary>
+    /// <summary>The purpose a form names. Anything else is a trace, which is what the one form is for.</summary>
     public static Purpose Parse(string? value) =>
         string.Equals(value?.Trim(), "usage", StringComparison.OrdinalIgnoreCase) ? Purpose.Usage : Purpose.Trace;
 
@@ -24,6 +28,8 @@ public sealed class StartRequest
     public string? Grant { get; set; }
     /// <summary>trace | usage</summary>
     public string? Purpose { get; set; }
+    /// <summary>For a look: the report page it was asked from, to go back to with plan and usage filled in.</summary>
+    public string? Back { get; set; }
 }
 
 /// <summary>
@@ -32,9 +38,9 @@ public sealed class StartRequest
 /// </summary>
 public sealed class Intake
 {
-    private readonly Action? _spend;
+    private readonly Func<bool>? _spend;
 
-    internal Intake(Purpose purpose, RepoRef repo, RepoCredential? credential, string mode, Action? spend)
+    internal Intake(Purpose purpose, RepoRef repo, RepoCredential? credential, string mode, Func<bool>? spend)
     {
         Purpose = purpose;
         Repo = repo;
@@ -54,16 +60,34 @@ public sealed class Intake
     public string Mode { get; }
 
     /// <summary>
-    /// One approval on GitHub pays for one trace or one look. A destination calls this at the moment it uses the
-    /// approval, and the host forgets it. Any other credential has nothing to spend.
+    /// One approval on GitHub pays for one trace (with its look at plan and usage) or one look on its own. The road
+    /// calls this as soon as it holds the credential, and the host forgets the approval: from then on the road owns
+    /// the credential and wipes it when it is done. Any other credential has nothing to spend.
+    /// <para>False when another request spent the same approval first. That request owns the credential: this one
+    /// must not use it, nor wipe it.</para>
     /// </summary>
-    public void Spend() => _spend?.Invoke();
+    public bool Spend() => _spend is null || _spend();
+}
+
+/// <summary>
+/// How the one access lent for a trace is split between git and GitHub's API. Git is given it only for a repository
+/// that needs it: a public repository is cloned with nothing. The look at plan and usage reads with it on
+/// api.github.com, for a GitHub.com repository only, public or private: the owner's plan, bill and packages are what
+/// a public repository's visitor lends it for. A token for another host never reaches GitHub's API.
+/// </summary>
+/// <param name="Git">What git clones with: the lent credential for a repository that needed it, otherwise none.</param>
+/// <param name="Api">What the look reads with: the lent credential for a GitHub.com repository, otherwise none.</param>
+/// <param name="Look">Whether a look is taken at all: for GitHub.com repositories, with access or without.</param>
+public sealed record AccessPlan(RepoCredential? Git, RepoCredential? Api, bool Look)
+{
+    public static AccessPlan For(bool isPublic, RepoCredential? lent, bool gitHubLook) =>
+        new(isPublic ? null : lent, gitHubLook ? lent : null, gitHubLook);
 }
 
 /// <summary>
 /// The steps a trace and a look at plan and usage share: read what was pasted, see where the visitor is headed, and
-/// pick the credential. Access itself is settled after the fork, because the two ask for different things: a trace
-/// needs to read the repository, a look needs the owner's plan and bill.
+/// pick the credential. One credential serves everything a trace reads: the repository (when it is private), its
+/// Actions data, the owner's plan and bill, and the owner's packages (see <see cref="GitHubAccess"/>).
 /// </summary>
 public sealed class RepoIntake(RepoReferenceParser parser, GitHubGrants grants)
 {
@@ -100,7 +124,7 @@ public sealed class RepoIntake(RepoReferenceParser parser, GitHubGrants grants)
 
         // An approval given on GitHub is a GitHub token: it is never offered to another host.
         if (repo.Provider == RepoProvider.GitHub && grants.Peek(request.Grant) is { } granted)
-            return new Intake(purpose, repo, granted, "device", () => grants.Take(request.Grant));
+            return new Intake(purpose, repo, granted, "device", () => ReferenceEquals(grants.Take(request.Grant), granted));
 
         return parsed.EmbeddedCredential is { } embedded
             ? new Intake(purpose, repo, embedded, "embedded", null)

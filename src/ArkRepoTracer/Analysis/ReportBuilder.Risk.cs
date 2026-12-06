@@ -75,13 +75,39 @@ public sealed partial class ReportBuilder
         rel.Ci = _in.Ci ?? new CiSignals();
         rel.Ci.Systems = _head.Files.Select(f => PathClassifier.CiSystem(f.Path)).Where(s => s is not null).Select(s => s!).Distinct().OrderBy(s => s).ToList();
         if (!rel.Ci.RunsAvailable)
-            rel.Ci.Note = rel.Ci.Systems.Count == 0
-                ? "No CI configuration was found in the repository."
-                : "CI is configured, but run results are only read from GitHub Actions and GitLab pipelines the tracer was allowed to see.";
+        {
+            if (rel.Ci.Systems.Count == 0)
+            {
+                rel.Ci.Note = "No CI configuration was found in the repository.";
+                rel.Ci.Unread = null;
+            }
+            else
+            {
+                rel.Ci.Unread = CiUnread(_in.Repo.Provider, rel.Ci.Systems, rel.Ci.Unread);
+                rel.Ci.Note = $"CI is configured ({string.Join(", ", rel.Ci.Systems)}), but its run results were not read: {rel.Ci.Unread}.";
+            }
+        }
 
         rel.FutureDatedCommits = _commits.Count(c => c.AuthorDate > _now.AddDays(1));
         rel.RewrittenCommits = _work.Count(c => Math.Abs((c.CommitDate - c.AuthorDate).TotalDays) > 1);
         rel.ClockSkewCommits = _commits.Count(c => c.Parents.Any(p => _h.BySha.TryGetValue(p, out var parent) && parent.CommitDate > c.CommitDate.AddHours(1)));
+    }
+
+    /// <summary>
+    /// Why CI runs were not read, in a few words, most specific first: the host is one whose runs are not read, the
+    /// repository's CI is not the host's own, the host answered with no runs, or the host did not answer at all.
+    /// </summary>
+    internal static string CiUnread(RepoProvider provider, IReadOnlyCollection<string> systems, string? answered)
+    {
+        var (host, own) = provider switch
+        {
+            RepoProvider.GitHub => ("GitHub", "GitHub Actions"),
+            RepoProvider.GitLab => ("GitLab", "GitLab CI"),
+            _ => ((string?)null, (string?)null),
+        };
+        if (host is null) return "runs are read only for repositories on GitHub and GitLab";
+        if (!systems.Contains(own!)) return $"runs are read only from {own}, and this repository's CI is {string.Join(", ", systems)}";
+        return string.IsNullOrWhiteSpace(answered) ? $"{host} did not answer when asked for the runs" : answered;
     }
 
     [GeneratedRegex(@"\b(oops|whoops|typo|forgot|forgotten|missed|again|really|actually|for real|this time|try(ing)? again|fix (the )?(build|ci|lint|tests?|compile|compilation|import|imports|pipeline))\b", RegexOptions.IgnoreCase)]

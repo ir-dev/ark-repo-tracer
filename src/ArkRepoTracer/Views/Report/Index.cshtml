@@ -33,7 +33,7 @@
 
 <nav class="toc no-print" aria-label="Report sections">
     <div class="wrap">
-        <a href="#badge">Badge</a><a href="#score">Score</a><a href="#fix">Fix it</a><a href="#story">Story</a><a href="#activity">Activity</a><a href="#people">People</a><a href="#ai">AI</a><a href="#code">Code</a>
+        <a href="#badge">Badge</a><a href="#score">Score</a><a href="#fix">Fix it</a>@if (Model.UsageSupported) {<a href="#usage">Plan &amp; usage</a>}<a href="#story">Story</a><a href="#activity">Activity</a><a href="#people">People</a><a href="#ai">AI</a><a href="#code">Code</a>
         <a href="#quality">Quality</a><a href="#failures">Failures</a><a href="#security">Security</a><a href="#hygiene">Hygiene</a>
         <a href="#log">Ship's log</a><a href="#access">Access &amp; export</a>
     </div>
@@ -47,6 +47,7 @@
     <partial name="_Badge" model="Model" />
     <partial name="_Score" model="Model" />
     <partial name="_Fix" model="Model" />
+    <partial name="_Usage" model="Model" />
     <partial name="_Story" model="Model" />
     <partial name="_Activity" model="Model" />
     <partial name="_People" model="Model" />

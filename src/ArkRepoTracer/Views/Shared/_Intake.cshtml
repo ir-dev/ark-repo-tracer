@@ -1,35 +1,17 @@
 @model IntakeModel
-@* The one form. Both destinations are a button on it: the first is the page's own and takes the Enter key, the
-   second is the other road. Reading the input, the access panel and the lending are the same for both. *@
-@{
-    var usage = Model.Purpose == Purpose.Usage;
-}
-<form class="tracer" id="intake" data-purpose="@Model.Purpose.Key()" data-resume="@(Model.Resume ? "1" : null)" autocomplete="off" novalidate>
+@* The one form, and the one road: a trace reads the history and, for a GitHub repository, the owner's plan and usage
+   beside it, with one access lent once. Reading the input and the access panel are shared with a report page, which
+   uses the same panel to read plan and usage again. *@
+<form class="tracer" id="intake" data-purpose="trace" data-resume="@(Model.Resume ? "1" : null)" autocomplete="off" novalidate>
     <div class="row">
-        <label class="sr" for="repo">@(usage ? "GitHub repository link or owner/repo" : "Repository link, owner/repo, or clone command")</label>
+        <label class="sr" for="repo">Repository link, owner/repo, or clone command</label>
         <input class="input" id="repo" name="input" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
-               placeholder="@(usage ? "github.com/owner/repo · owner/repo" : "github.com/owner/repo · owner/repo · git clone … · any git URL")" value="@Model.Prefill" maxlength="2000" autofocus />
-        @if (usage)
-        {
-            <button class="btn" type="submit" data-go="usage">Show usage</button>
-            <button class="btn quiet" type="submit" data-go="trace">Trace it</button>
-        }
-        else
-        {
-            <button class="btn" type="submit" data-go="trace">Trace it</button>
-            <button class="btn quiet" type="submit" data-go="usage">Plan and usage</button>
-        }
+               placeholder="github.com/owner/repo · owner/repo · git clone … · any git URL" value="@Model.Prefill" maxlength="2000" autofocus />
+        <button class="btn" type="submit" data-go="trace">Trace it</button>
     </div>
     <div class="read" id="read" aria-live="polite">
-        @if (usage)
-        {
-            <span>GitHub repositories for now. A public repository shows its own figures straight away; the plan and the bill need read access, which you lend for one look. <b>Trace it</b> reads the history and scores it instead.</span>
-        }
-        else
-        {
-            <span>Understands browser links, clone URLs (https or SSH), <code>owner/repo</code>, <code>git clone …</code>, <code>gh repo clone …</code>, GitLab, Bitbucket, Azure DevOps, gists and GitHub repository ids. <b>Plan and usage</b> shows where a GitHub repository's owner stands on its plan instead.</span>
-        }
+        <span>Understands browser links, clone URLs (https or SSH), <code>owner/repo</code>, <code>git clone …</code>, <code>gh repo clone …</code>, GitLab, Bitbucket, Azure DevOps, gists and GitHub repository ids. For a GitHub repository the owner's plan, usage and packages are read along with the history: lend access once and you see all of it, or nothing is lent and you see everything anyone may.</span>
     </div>
 
-    <partial name="_Access" model="new AccessPanelModel(Model.Purpose, Model.Approval)" />
+    <partial name="_Access" model="new AccessPanelModel(Purpose.Trace, Model.Approval)" />
 </form>

@@ -19,9 +19,9 @@
             </p>
         }
         <h1>Every repository has a story. <em>Read all of it.</em></h1>
-        <p class="lede">Paste a repository. ARK Repo Tracer walks its history from the first commit to the last and hands back one honest report: who built it, how it is holding up, and what is hiding in it.</p>
+        <p class="lede">Paste a repository. ARK Repo Tracer walks its history from the first commit to the last and hands back one honest report: who built it, how it is holding up, and what is hiding in it. For a GitHub repository the same page shows where its owner stands on their plan this month, packages included.</p>
 
-        <partial name="_Intake" model="new IntakeModel(Purpose.Trace, Model.Approval, Model.Prefill, Model.Resume)" />
+        <partial name="_Intake" model="new IntakeModel(Model.Approval, Model.Prefill, Model.Resume)" />
     </div>
 </section>
 
@@ -30,8 +30,8 @@
         <ol class="steps" id="steps">
             <li data-step="1" class="on"><h3>Paste anything</h3><p>A link from your browser, a clone command from a README, an SSH address, or just <code>owner/repo</code>. It is read for what it means.</p></li>
             <li data-step="2"><h3>Access is checked</h3><p>The host is asked, without any credential, whether the repository is public. A token is never used where none is needed.</p></li>
-            <li data-step="3"><h3>Private? Lend access once</h3><p>A read-only token, or a one-time approval on GitHub. It lives in memory for a single clone and is then discarded.</p></li>
-            <li data-step="4"><h3>Every commit is traced</h3><p>All branches, all tags, every line ever added or removed. The copy is deleted; the report stays.</p></li>
+            <li data-step="3"><h3>Lend access once, for everything</h3><p>One approval on GitHub, or one token, reads a private repository and its owner's plan, usage and packages. It lives in memory for one trace. Lend nothing and you still get everything anyone may read.</p></li>
+            <li data-step="4"><h3>Every commit is traced</h3><p>All branches, all tags, every line ever added or removed, and plan and usage beside them. The copy is deleted; the report stays.</p></li>
         </ol>
     </div>
 </section>
@@ -41,7 +41,8 @@
         <h2>What the report tells you</h2>
         <p class="sub">One page, built from the full history rather than a snapshot. Every number can be traced back to the commits behind it.</p>
         <div class="grid g3">
-            <div class="card flat feature"><h3><span class="dot"></span>ARK score</h3><p>A grade from A+ to F across seven dimensions. Every point lost is listed with its reason, the top fixes are ranked for you, and a badge shows the grade in your README or on your site.</p></div>
+            <div class="card flat feature"><h3><span class="dot"></span>ARK score</h3><p>A grade from A+ to F across eight dimensions. Every point lost is listed with its reason and its rule, the top fixes are ranked for you, and a badge shows the grade in your README or on your site. <a href="~/method/score">How it is decided</a>.</p></div>
+            <div class="card flat feature"><h3><span class="dot green"></span>Plan and usage, beside the score</h3><p>For a GitHub repository: the plan its owner is on, Actions minutes, storage, packages, Git LFS and the bill this month, which packages take the room and how to free it. Shown only to you, kept in memory for minutes, never in the report.</p></div>
             <div class="card flat feature"><h3><span class="dot plum"></span>The story</h3><p>The history cut into eras (launch, full sail, dry dock, second wind) with the milestones that shaped it and a fingerprint unique to the repository.</p></div>
             <div class="card flat feature"><h3><span class="dot fathom"></span>People and bus factor</h3><p>Who really carries the code: authorship per file, the truck factor, knowledge that left with its author, time zones, onboarding and attrition.</p></div>
             <div class="card flat feature"><h3><span class="dot amber"></span>Hotspots and hidden coupling</h3><p>The files that are both complex and constantly changing, and the pairs in different modules that secretly change together.</p></div>
@@ -51,6 +52,7 @@
             <div class="card flat feature"><h3><span class="dot green"></span>Repository hygiene</h3><p>Licence, CI, tests, security policy, lockfiles, stale branches, committed build output, and large files that only history still carries.</p></div>
             <div class="card flat feature"><h3><span class="dot fathom"></span>AI contribution</h3><p>Which AI agents wrote part of it, how much, and since when: counted only from what the commits declare, by <a href="~/method/ai">a rule book you can read</a>.</p></div>
             <div class="card flat feature"><h3><span class="dot amber"></span>Fix-it prompts</h3><p>Recommendations on security, CI/CD, visibility and promotion, each written as a prompt to paste into an AI coding agent or download as Markdown.</p></div>
+            <div class="card flat feature"><h3><span class="dot plum"></span>A score you can check</h3><p>One rule book for every repository, published at <a href="~/method/score">/method/score</a>. What could not be measured is left out and said so, never counted for or against, and every report records the rule book that scored it.</p></div>
             <div class="card flat feature"><h3><span class="dot plum"></span>The ship's log</h3><p>Awards for the crew, the mood of the commit messages, favourite hours and records.</p></div>
         </div>
     </div>
@@ -118,6 +120,7 @@
                     <li>A public repository's report is filed under its name. A repository that needed a credential gets an unguessable link instead, and is never listed.</li>
                     <li>You can delete a report you started from its own page. @(Model.RetainDays > 0 ? $"Otherwise older reports are removed after {Model.RetainDays} days. The newest one of a repository stays, as the evidence for its badge." : "")</li>
                     <li>This host notes each request for a trace: the repository, the time, and the address and browser it came from. That note stays on the host and is not part of any report.</li>
+                    <li>Plan, usage, the bill and packages are never written down: they stay in memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for the browser that lent the access.</li>
                 </ul>
             </div>
         </div>

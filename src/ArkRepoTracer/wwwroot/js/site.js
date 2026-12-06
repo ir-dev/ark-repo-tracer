@@ -1,6 +1,6 @@
-// ARK Repo Tracer: the intake (read → check access → lend access, then a trace or a look at plan and usage), the
-// progress page, and the report's small interactions. No dependencies. Text from the server is always set with
-// textContent.
+// ARK Repo Tracer: the intake (read → check access → lend access once → a trace that reads the history and, for a
+// GitHub repository, plan and usage beside it), the progress page, and the report's small interactions, including
+// reading plan and usage again from a report. No dependencies. Text from the server is always set with textContent.
 (function () {
   "use strict";
 
@@ -42,15 +42,15 @@
     (Array.isArray(nodes) ? nodes : [nodes]).forEach(function (n) { target.appendChild(typeof n === "string" ? el("span", null, n) : n); });
   }
 
-  // A one-time approval on GitHub (the device flow). ui names the elements: go, wait, code, link, state; fail(message)
-  // reports a refusal to start. purpose() says, at the click, which road the approval is for, and so which scopes
-  // GitHub is asked for. onGranted(handle) runs once, when approved.
-  function deviceFlow(ui, purpose, onGranted) {
+  // A one-time approval on GitHub (the device flow), for the one access a trace reads everything with. ui names the
+  // elements: go, wait, code, link, state; fail(message) reports a refusal to start. onGranted(handle) runs once,
+  // when approved.
+  function deviceFlow(ui, onGranted) {
     var timer = null;
     if (!ui.go) return { stop: function () { } };
     ui.go.addEventListener("click", function () {
       ui.go.disabled = true;
-      post("/auth/github/device", { purpose: purpose() }).then(function (r) {
+      post("/auth/github/device", {}).then(function (r) {
         ui.go.disabled = false;
         if (!r.ok) { ui.fail(r.message || "GitHub did not start the authorisation."); return; }
         ui.wait.hidden = false;
@@ -114,17 +114,19 @@
     document.addEventListener("scroll", function () { tip.classList.remove("on"); }, { passive: true });
   }
 
-  // ---------- the intake: one form, two destinations ----------
-  // The same form on the home page, on plan and usage, and (with the repository in a hidden field) on a look.
-  // Everything up to the fork is shared: reading the input, the access panel, the token and the one-time approval.
-  // The purpose ("trace" or "usage") is the button that was pressed; it travels with the request, and the server
-  // answers in one shape whichever way it went: go (with the page to open), auth (with what to lend), or a refusal.
+  // ---------- the intake: one form, one road ----------
+  // The home page's form traces: the history and, for a GitHub repository, plan and usage beside it. A report page
+  // (and a look's own page) carries the same form with the repository in a hidden field and data-purpose="usage": it
+  // reads plan and usage again, and data-back names the page to come back to. The access panel, the token and the
+  // one-time approval are the same everywhere. The server answers in one shape: go (with the page to open), auth
+  // (with what to lend), or a refusal.
   var form = $("intake");
   if (form) {
-    var input = $("repo"), read = $("read"), access = $("access"), steps = $("steps"), token = $("token"), username = $("username");
+    var input = $("repo"), read = $("read"), access = $("access-panel"), steps = $("steps"), token = $("token"), username = $("username");
     var hint = read.firstElementChild ? read.firstElementChild.cloneNode(true) : null;
-    var home = form.getAttribute("data-purpose") || "trace";   // the page's own road: its first button, and Enter
+    var home = form.getAttribute("data-purpose") || "trace";
     var purpose = home;
+    var back = form.getAttribute("data-back") || "";
     var grant = null, seq = 0, busy = false, device = null;
 
     var say = function (nodes, isError) { sayIn(read, nodes, isError); };
@@ -153,7 +155,9 @@
     };
     $("access-cancel").addEventListener("click", closeAccess);
 
-    // r is the answer to a start that asked for access; without one the panel opens as the page wrote it.
+    // r is the answer to a start that asked for access; without one the panel opens as the page wrote it. For a
+    // GitHub.com repository the panel offers the one access that reads everything (data-github); for any other host,
+    // that host's own token.
     var openAccess = function (r) {
       access.hidden = false;
       access.setAttribute("data-purpose", purpose);
@@ -162,7 +166,8 @@
         $("access-title").textContent = r.title || "";
         $("access-msg").textContent = r.message || "";
         if ($("approve")) $("approve").hidden = !r.approve;
-        if (purpose === "usage") {
+        access.setAttribute("data-github", r.github ? "true" : "false");
+        if (r.github) {
           if (r.org === true || r.org === false) access.setAttribute("data-org", r.org ? "true" : "false");
           else access.removeAttribute("data-org");
           access.querySelectorAll('[data-fill="owner"]').forEach(function (n) { n.textContent = r.owner ? "@" + r.owner : ""; });
@@ -201,11 +206,11 @@
         post("/intake/resolve", { input: value }).then(function (r) {
           if (mine !== seq || busy) return;
           if (!r.ok) { say(r.message || "That does not look like a repository.", true); return; }
-          var parts = [el("span", home === "usage" && !r.usage ? "chip warn" : "chip good", r.provider), el("b", null, r.name)];
+          var parts = [el("span", "chip good", r.provider), el("b", null, r.name)];
           if (r.branch) parts.push(el("span", "chip", "branch " + r.branch));
           if (r.hasCredential) parts.push(el("span", "chip warn", "credential found in the link"));
+          if (r.usage) parts.push(el("span", "chip", "plan and usage too"));
           (r.notes || []).forEach(function (n) { parts.push(el("span", null, n)); });
-          if (home === "usage" && !r.usage) parts.push(el("span", null, "Plan and usage reads GitHub.com repositories for now. This one can still be traced."));
           say(parts);
         }).catch(function () { /* offline while typing: stay quiet */ });
       };
@@ -218,25 +223,30 @@
       if (input.value.trim()) resolve();
     }
 
-    // want is the road a button named; without one (lending, looking again) the road already taken is kept.
+    // want is the road a button named; without one (lending, looking again) the page's own road is kept.
     var start = function (want) {
       var value = input.value.trim();
       if (!value || busy) return;
-      // A change of mind starts clean: what was lent for one road is not carried onto the other.
       if (want && want !== purpose) { closeAccess(); purpose = want; }
       busy = true;
       buttons(true);
-      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "About eight questions, one a second, so this takes around ten seconds.")]);
-      else { setStep(2); say("Asking the host whether this repository can be read…"); }
-      post("/intake/start", { purpose: purpose, input: value, token: token.value, username: username.value, grant: grant }).then(function (r) {
+      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "About a dozen questions, one a second, so this takes a little while.")]);
+      else { setStep(2); say([el("span", "chip spin", "checking access"), el("span", null, "Asking the host whether this repository can be read. A GitHub repository's plan and usage may be read now too, one question a second.")]); }
+      post("/intake/start", { purpose: purpose, input: value, token: token.value, username: username.value, grant: grant, back: back }).then(function (r) {
         busy = false;
         buttons(false);
         token.value = "";                       // never keep a token in the page longer than the one request
-        if (purpose === "usage") grant = null;  // one approval, one look: the server has taken it
+        if (r.status === "go") grant = null;    // one approval, one trace or look: the server has taken it
+        if (purpose === "usage") grant = null;
         if (r.status === "go") {
           if (purpose === "trace") setStep(4);
           say(r.message || "Opening…");
+          // Back to the same page (a report reading plan and usage again): the address only changes its fragment,
+          // so the page is reloaded to show what was read.
+          var target = new URL(r.url, window.location.href);
+          var here = new URL(window.location.href);
           window.location.href = r.url;
+          if (target.pathname === here.pathname && target.search === here.search) window.location.reload();
         } else if (r.status === "auth") {
           say([el("span", "chip warn", r.chip || "needs access"), el("span", null, r.message)]);
           openAccess(r);
@@ -266,14 +276,14 @@
     device = deviceFlow({
       go: $("device-go"), wait: $("device-wait"), code: $("device-code"), link: $("device-url"), state: $("device-state"),
       fail: function (m) { $("access-msg").textContent = m; }
-    }, function () { return purpose; }, function (handle) { grant = handle; start(null); });
+    }, function (handle) { grant = handle; start(null); });
 
-    // The approval by redirect: the server says where on github.com to go, and remembers the repository and the
-    // road. GitHub sends the visitor back to the page of that road, which then starts on its own (data-resume).
+    // The approval by redirect: the server says where on github.com to go, and remembers the repository, the road
+    // and the page to come back to. GitHub sends the visitor back there, and the page starts on its own (data-resume).
     var githubGo = $("github-go");
     if (githubGo) githubGo.addEventListener("click", function () {
       githubGo.disabled = true;
-      post("/auth/github/start", { purpose: purpose, input: input.value.trim() }).then(function (r) {
+      post("/auth/github/start", { purpose: purpose, input: input.value.trim(), back: back }).then(function (r) {
         if (r.ok && r.url) { window.location.href = r.url; return; }
         githubGo.disabled = false;
         $("access-msg").textContent = r.message || "GitHub's approval could not be started. Lend a token instead.";

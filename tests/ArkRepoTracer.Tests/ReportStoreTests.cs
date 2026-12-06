@@ -19,7 +19,7 @@ public sealed class ReportStoreTests : IDisposable
         EngineVersion = "1.0.0",
         GeneratedAt = at ?? DateTimeOffset.UtcNow,
         Repo = new RepoSummary { Name = "acme/fixture", Provider = "GitHub", Host = "github.com", WebUrl = "https://github.com/acme/fixture" },
-        Score = new ScoreCard { Grade = grade, Overall = overall },
+        Score = new ScoreCard { Grade = grade, Overall = overall, RuleBook = 2 },
     };
 
     private const string TraceId = "0123456789abcdef0123456789abcdef", OwnerKey = "fedcba9876543210fedcba9876543210", Stranger = "00000000000000000000000000000000";
@@ -185,12 +185,25 @@ public sealed class ReportStoreTests : IDisposable
         var card = await store.SaveAsync(Report(refs: "refs-1"));
         var day = TimeSpan.FromHours(24);
 
-        Assert.Equal(card.Stamp, store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", day)!.Stamp);
-        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-2", "1.0.0", day));          // something was pushed
-        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.1.0", day));          // the engine has learned something
-        Assert.Null(store.FindUnchanged("github/acme/other", "refs-1", "1.0.0", day));
-        Assert.Null(store.FindUnchanged("github/acme/fixture", null, "1.0.0", day));
-        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", TimeSpan.Zero));  // switched off
+        Assert.Equal(card.Stamp, store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", 2, day)!.Stamp);
+        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-2", "1.0.0", 2, day));          // something was pushed
+        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.1.0", 2, day));          // the engine has learned something
+        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", 3, day));          // the rule book has changed
+        Assert.Null(store.FindUnchanged("github/acme/other", "refs-1", "1.0.0", 2, day));
+        Assert.Null(store.FindUnchanged("github/acme/fixture", null, "1.0.0", 2, day));
+        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", 2, TimeSpan.Zero));  // switched off
+    }
+
+    [Fact]
+    public async Task Of_two_reports_of_the_same_refs_the_one_that_measured_more_is_reused()
+    {
+        var store = Store();
+        var fuller = await store.SaveAsync(Report(at: DateTimeOffset.UtcNow.AddMinutes(-10)));
+        var partial = Report();
+        partial.Score.Unmeasured.Add(new UnmeasuredCheck("rel.ci-success", "CI success", "GitHub did not answer when asked for the runs"));
+        await store.SaveAsync(partial);
+
+        Assert.Equal(fuller.Stamp, store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", 2, TimeSpan.FromHours(24))!.Stamp);
     }
 
     [Fact]
@@ -201,8 +214,8 @@ public sealed class ReportStoreTests : IDisposable
         var key = ReportAddress.PrivateKey(TraceId);
         await store.SaveAsync(Report(repoKey: key, refs: "refs-1"));
 
-        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", TimeSpan.FromHours(24)));
-        Assert.Null(store.FindUnchanged(key, "refs-1", "1.0.0", TimeSpan.FromHours(24)));
+        Assert.Null(store.FindUnchanged("github/acme/fixture", "refs-1", "1.0.0", 2, TimeSpan.FromHours(24)));
+        Assert.Null(store.FindUnchanged(key, "refs-1", "1.0.0", 2, TimeSpan.FromHours(24)));
     }
 
     [Fact]

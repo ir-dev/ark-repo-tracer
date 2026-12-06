@@ -341,6 +341,70 @@ public sealed class UsageReading
         }
     }
 
+    /// <summary>
+    /// What Plan health reads (see <see cref="Analysis.PlanHealth"/>): the bill's lines, the same ones the account's
+    /// meters are drawn from, against the plan. Without the bill every line is null, with GitHub's reason, and Plan health
+    /// says nothing. A plan the visitor picked gives the included amounts, and says so in the plan's name.
+    /// </summary>
+    public Analysis.PlanHealthInputs HealthInputs(int? privatePackages = null, int? privateVersions = null, int? untagged = null,
+        int? olderThan90Days = null, int? linkedToPublic = null, string? packagesReason = null)
+    {
+        var plan = Plan;
+        var reasons = new Dictionary<string, string>(StringComparer.Ordinal);
+        var billingAsk = Snapshot.Asks.FirstOrDefault(a => a.Key == "billing");
+        var bill = Snapshot.Billing;
+        if (bill is null)
+        {
+            var why = billingAsk switch
+            {
+                { State: AskState.Locked } => "needs access",
+                { State: AskState.Refused, Needs: { } needs } => $"not granted: {needs}",
+                { Note: { Length: > 0 } note } => note,
+                _ => "the bill was not read",
+            };
+            foreach (var key in new[] { "BilledUsd", "SharedStorageGb", "PackagesStorageGb", "ComputeUsd", "LfsStorageGb", "LfsBandwidthGb", "PackagesTransferGb" })
+                reasons[key] = why;
+        }
+        if (plan is null) reasons["PlanName"] = "GitHub did not name the plan, and none was picked";
+        var packagesWhy = packagesReason ?? "the packages were not read";
+        foreach (var (key, value) in new (string, int?)[] { ("PrivatePackages", privatePackages), ("PrivatePackageVersions", privateVersions),
+                     ("UntaggedVersions", untagged), ("VersionsOlderThan90Days", olderThan90Days), ("PrivatePackagesLinkedToPublicRepos", linkedToPublic) })
+            if (value is null) reasons[key] = packagesWhy;
+
+        var lines = bill?.Lines ?? [];
+        var storage = lines.Where(l => Kind(l) == UsageKind.Storage && (IsProduct(l, "actions") || IsProduct(l, "packages")) && !l.Sku.Contains("cache", StringComparison.OrdinalIgnoreCase)).ToList();
+        var lfs = lines.Where(l => IsProduct(l, "lfs")).ToList();
+        double? Read(Func<double> f) => bill is null ? null : f();
+        return new Analysis.PlanHealthInputs
+        {
+            PlanKnown = plan is not null,
+            PlanName = plan is null ? null : PlanName,
+            MonthGone = MonthGone,
+            SharedStorageGb = Read(() => AverageGb(storage)),
+            SharedStorageIncludedGb = plan?.SharedStorageGb,
+            PackagesStorageGb = Read(() => AverageGb(storage.Where(l => IsProduct(l, "packages")))),
+            ComputeUsd = bill is null ? null : lines.Where(l => Kind(l) == UsageKind.Compute && IsProduct(l, "actions")).Sum(l => l.Gross),
+            ComputeIncludedUsd = plan?.IncludedComputeUsd,
+            BilledUsd = bill is null ? null : BilledSoFar,
+            LfsStorageGb = Read(() => AverageGb(lfs.Where(l => Kind(l) == UsageKind.Storage))),
+            LfsStorageIncludedGb = plan?.LfsStorageGib,
+            LfsBandwidthGb = Read(() => lfs.Where(l => Kind(l) == UsageKind.Transfer).Sum(l => l.Quantity)),
+            LfsBandwidthIncludedGb = plan?.LfsBandwidthGib,
+            PackagesTransferGb = Read(() => lines.Where(l => Kind(l) == UsageKind.Transfer && IsProduct(l, "packages")).Sum(l => l.Quantity)),
+            PackagesTransferIncludedGb = plan?.PackagesTransferGb,
+            PrivatePackages = privatePackages,
+            PrivatePackageVersions = privateVersions,
+            UntaggedVersions = untagged,
+            VersionsOlderThan90Days = olderThan90Days,
+            PrivatePackagesLinkedToPublicRepos = linkedToPublic,
+            Reasons = reasons,
+        };
+    }
+
+    /// <summary>Plan health for this look: a status (on track, watch, over), never a grade, never stored.</summary>
+    public Analysis.PlanHealthCard Health => _health ??= Analysis.PlanHealth.Score(HealthInputs());
+    private Analysis.PlanHealthCard? _health;
+
     public Tone VerdictTone
     {
         get

@@ -14,9 +14,9 @@
     var accountWord = f.OwnerIsOrg ? "organization" : "account";
     var lentButRefused = s.Lent && r.Locked.Count > 0;
     var lockedMeters = r.Account.Concat(r.Repository).Count(g => g.Tone == Tone.Locked);
-    var expires = s.At + UsageLooks.Keep;
+    var expires = Model.Until ?? s.At + UsageLooks.Keep;
     var access = new AccessPanelModel(Purpose.Usage, Model.Approval, Open: !s.Lent && r.Locked.Count > 0, f.OwnerIsOrg, f.Owner, f.FullName,
-        Title: lentButRefused ? "Look again with more access" : "Lend read access for one look");
+        Title: lentButRefused ? "Look again with more access" : "Lend read access for one look", GitHub: true);
     string P(double v) => v.ToString("0.#", inv);
 }
 
@@ -61,6 +61,7 @@
             <span><span class="eg mark" aria-hidden="true"><s></s></span>Dark mark: how much of the month has passed. A bar past it is running ahead.</span>
         </div>
     </div>
+    <partial name="~/Views/Usage/_PlanHealth.cshtml" model="r.Health" />
 
     @* When GitHub did not name the plan (no access, or a token that cannot read it), the visitor may say which it is,
        so that every allowance and limit still shows. What GitHub says always wins over a pick. *@
@@ -361,6 +362,11 @@
                     }
                     <a class="btn quiet small" href="~/?repo=@Uri.EscapeDataString(f.FullName)">Trace its history</a>
                 </p>
+                <form method="post" action="~/usage/@s.Id/forget" style="margin-top:10px">
+                    @Html.AntiForgeryToken()
+                    <button class="btn quiet small" type="submit">Forget this look now</button>
+                    <span class="muted small">On a shared computer: gone from this host at once, not at @expires.UtcDateTime.ToString("HH:mm", inv).</span>
+                </form>
             </div>
         </div>
         <p class="muted small" style="margin-top:14px">Allowances as GitHub publishes them, checked @GitHubPlans.Checked.ToString("d MMM yyyy", inv):

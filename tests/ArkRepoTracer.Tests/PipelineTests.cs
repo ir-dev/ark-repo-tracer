@@ -184,7 +184,9 @@ public class PipelineTests(FixtureRepo fx) : IClassFixture<FixtureRepo>
         Assert.True(finding.LiveAtHead);
         Assert.Equal("deploy/billing.py", finding.File);
         Assert.True(R.Score.Overall <= 69, $"overall was {R.Score.Overall}");
+        Assert.Equal(R.Score.RawOverall >= 69.5, R.Score.Capped);
         Assert.Contains(R.Score.Actions, a => a.Title.Contains("Revoke", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(R.Score.Dimensions.Single(d => d.Key == "security").Factors, f => f.Rule == ScoreRuleBook.LiveCredentials.Id && f.Points == -30);
     }
 
     [Fact]
@@ -234,13 +236,41 @@ public class PipelineTests(FixtureRepo fx) : IClassFixture<FixtureRepo>
     [Fact]
     public void The_scorecard_is_complete_and_within_bounds()
     {
-        Assert.Equal(7, R.Score.Dimensions.Count);
+        Assert.Equal(8, R.Score.Dimensions.Count);
+        Assert.Equal(ScoreRuleBook.Dimensions.Select(d => d.Key), R.Score.Dimensions.Select(d => d.Key));
         Assert.InRange(R.Score.Overall, 0, 100);
         Assert.All(R.Score.Dimensions, d => Assert.InRange(d.Score, 0, 100));
         Assert.All(R.Score.Dimensions, d => Assert.NotEmpty(d.Factors));
         Assert.Contains(R.Score.Grade, new[] { "A+", "A", "B", "C", "D", "F" });
         Assert.NotEmpty(R.Score.Verdict);
         Assert.NotEqual("high", R.Score.Confidence);
+    }
+
+    [Fact]
+    public void The_score_is_reproducible_from_the_inputs_the_report_stores()
+    {
+        var s = R.Score;
+
+        Assert.Equal(ScoreRuleBook.Version, s.RuleBook);
+        Assert.NotNull(s.Inputs);
+        Assert.Equal(JsonSerializer.Serialize(s, ReportStore.Json), JsonSerializer.Serialize(ScoreRuleBook.Score(s.Inputs!), ReportStore.Json));
+        // Every rule leaves one outcome, in book order, and every factor names the rule that made it.
+        Assert.All(s.Dimensions, d => Assert.Equal(ScoreRuleBook.Rules.Where(r => r.Dimension == d.Key).Select(r => r.Id), d.Rules.Select(o => o.Rule)));
+        Assert.All(s.Dimensions.SelectMany(d => d.Factors), f => Assert.NotNull(ScoreRuleBook.Find(f.Rule!)));
+    }
+
+    [Fact]
+    public void Footprint_is_read_from_the_clone_and_always_fully_measured()
+    {
+        var foot = R.Score.Dimensions.Single(d => d.Key == "footprint");
+
+        Assert.Equal(1, foot.Coverage);
+        Assert.Equal(foot.Weight, foot.Effective);
+        Assert.Contains(foot.Factors, f => f.Rule == ScoreRuleBook.PackSize.Id);
+        Assert.Contains(foot.Factors, f => f.Rule == ScoreRuleBook.HistoryOnlyLargeFiles.Id);
+        // The fixture's history holds no blob of 100 KB or more, so nothing is left only in history.
+        Assert.Equal(0, R.Score.Inputs!.HistoryOnlyBytes);
+        Assert.Equal(R.Overview.PackSizeKb, R.Score.Inputs.PackSizeKb);
     }
 
     [Fact]

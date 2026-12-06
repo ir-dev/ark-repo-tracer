@@ -133,26 +133,34 @@ public class PlanUsageTests
     }
 
     [Fact]
-    public void The_token_link_fills_in_githubs_form_with_the_grants_the_page_asks_for()
+    public void The_token_links_fill_in_githubs_forms_with_the_one_access_a_trace_reads_with()
     {
         var at = new DateTimeOffset(2026, 12, 6, 9, 30, 0, TimeSpan.Zero);
 
-        var user = PlanUsageService.TokenFormUrl(false, "acme", at).Split('?');
+        var user = GitHubAccess.FineGrainedUrl(false, "acme", at).Split('?');
         Assert.Equal("https://github.com/settings/personal-access-tokens/new", user[0]);
         var mine = user[1].Split('&');
+        Assert.Contains("contents=read", mine);      // the repository itself, when it is private
         Assert.Contains("plan=read", mine);
         Assert.Contains("actions=read", mine);
         Assert.Contains("expires_in=7", mine);
-        Assert.Contains("name=" + Uri.EscapeDataString("ARK plan and usage 2026-12-06 09:30"), mine);
+        Assert.Contains("name=" + Uri.EscapeDataString("ARK Repo Tracer 2026-12-06 09:30"), mine);
+        Assert.DoesNotContain(mine, q => q.EndsWith("=write", StringComparison.Ordinal));
         // No resource owner: GitHub then takes the visitor's own account, the only owner it lists Plan under.
         Assert.DoesNotContain(mine, q => q.StartsWith("target_name=", StringComparison.Ordinal));
 
-        var org = PlanUsageService.TokenFormUrl(true, "acme corp", at).Split('?')[1].Split('&');
+        var org = GitHubAccess.FineGrainedUrl(true, "acme corp", at).Split('?')[1].Split('&');
         Assert.Contains("target_name=acme%20corp", org);
+        Assert.Contains("contents=read", org);
         Assert.Contains("organization_plan=read", org);
         Assert.Contains("organization_administration=read", org);
         Assert.Contains("actions=read", org);
         Assert.DoesNotContain("plan=read", org);
+
+        // GitHub does not let a fine-grained token read packages: the classic form is the token that does.
+        var classic = GitHubAccess.ClassicUrl(at).Split('?');
+        Assert.Equal("https://github.com/settings/tokens/new", classic[0]);
+        Assert.Contains("scopes=repo,read:org,user,read:packages", classic[1].Split('&'));
     }
 
     // ---------- without access ----------
@@ -172,17 +180,23 @@ public class PlanUsageTests
     }
 
     [Fact]
-    public async Task A_private_repository_seen_through_this_hosts_own_token_is_never_shown()
+    public async Task A_private_repository_seen_through_this_hosts_own_token_is_answered_as_one_github_would_not_show()
     {
         var hostToken = Fake.GitHubToken(3);
-        var (service, github) = Make(Everything, hostToken);
+        const string Person = """{"login":"old-name","type":"User"}""";
+        // GitHub follows a renamed owner: the host's token sees the repository, private, under its new owner.
+        var (service, github) = Make(g => Everything(g.On("/repos/old-name/app", PrivateRepo).On("/users/old-name", Person)), hostToken);
+        var (unseen, nothing) = Make(g => g.On("/users/old-name", Person), hostToken);
 
-        var outcome = await service.LookAsync(Repo(), null, "none", default);
+        var outcome = await service.LookAsync(Repo("old-name/app"), null, "none", default);
+        var missing = await unseen.LookAsync(Repo("old-name/app"), null, "none", default);
 
         Assert.Equal("auth", outcome.Status);
         Assert.Null(outcome.Snapshot);
-        Assert.Single(github.Requests);                      // nothing more was asked about it
-        Assert.False(github.Asked("/user"));
+        Assert.Equal(missing, outcome);                                   // word for word what a repository GitHub hides gets
+        Assert.Equal("old-name", outcome.Owner);                          // the owner as pasted, not the one the token saw
+        Assert.Equal(nothing.Requests.Select(r => r.RequestUri!.PathAndQuery), github.Requests.Select(r => r.RequestUri!.PathAndQuery));
+        Assert.DoesNotContain(github.Requests, r => r.RequestUri!.AbsolutePath == "/user");
     }
 
     [Fact]
@@ -517,18 +531,59 @@ public class PlanUsageTests
         }
     }
 
-    [Theory]
-    [InlineData(GitHubDeviceFlow.TraceScope, "scope=repo")]
-    [InlineData(GitHubDeviceFlow.UsageScope, "scope=repo+user+read%3Aorg")]
-    [InlineData("admin:org delete_repo", "scope=repo")]   // anything else asked for is never passed on
-    public async Task The_approval_asks_github_only_for_the_scopes_a_page_needs(string scope, string sent)
+    [Fact]
+    public async Task The_approval_asks_github_for_the_one_access_and_nothing_a_page_could_add()
     {
         var capture = new Capture();
         var flow = new GitHubDeviceFlow(new HttpClient(capture), Options.Create(new GitHubOptions { DeviceFlowClientId = "client-id-for-tests" }),
             new MemoryCache(new MemoryCacheOptions()));
 
-        await flow.StartAsync(default, scope);
+        await flow.StartAsync(default);
 
-        Assert.Contains(sent, capture.Body.Split('&'));
+        Assert.Contains("scope=repo+user+read%3Aorg+read%3Apackages", capture.Body.Split('&'));
+    }
+
+    [Fact]
+    public async Task A_report_page_finds_the_newest_look_its_own_browser_holds_for_that_repository_and_no_other()
+    {
+        var (service, _) = Make(Everything);
+        var looks = new UsageLooks(new MemoryCache(new MemoryCacheOptions()));
+        var mineKey = GitHubGrants.NewHandle();
+        var look = (await service.LookAsync(Repo(), new RepoCredential(null, Fake.GitHubToken(9)), "token", default, mineKey)).Snapshot!;
+        looks.Put(look);
+
+        Assert.Equal(mineKey, look.OwnerKey);                                   // the key chosen when the trace was queued
+        Assert.Same(look, looks.Newest("acme/app", [mineKey]));
+        Assert.Same(look, looks.Newest("ACME/App", ["0123456789abcdef0123456789abcdef", mineKey]));   // letter case aside
+        Assert.Null(looks.Newest("acme/app", []));                             // another browser holds no key
+        Assert.Null(looks.Newest("acme/app", [GitHubGrants.NewHandle()]));
+        Assert.Null(looks.Newest("acme/other", [mineKey]));                    // another repository's report shows nothing of it
+        Assert.Null(looks.Newest("acme/app", ["../" + mineKey]));
+    }
+
+    [Fact]
+    public async Task Plan_health_reads_the_same_bill_as_the_meters_and_says_nothing_without_it()
+    {
+        var (service, _) = Make(Everything);
+        var lent = (await service.LookAsync(Repo(), new RepoCredential(null, Fake.GitHubToken(21)), "token", default)).Snapshot!;
+        var reading = new UsageReading(lent);
+        var inputs = reading.HealthInputs();
+
+        Assert.True(inputs.BillRead);
+        Assert.Equal(12.2m, inputs.ComputeUsd);                                  // $6.00 Linux + $6.20 macOS, of Pro's $18
+        Assert.Equal(18m, inputs.ComputeIncludedUsd);
+        Assert.Equal(0m, inputs.BilledUsd);
+        Assert.Equal(96 / 108.0, inputs.SharedStorageGb!.Value, 3);              // 96 GB-hours over 108 hours of the month
+        Assert.NotNull(reading.Health.Status);
+        Assert.Null(inputs.PrivatePackages);
+        Assert.Equal("the packages were not read", inputs.Reasons["PrivatePackages"]);
+
+        var (anonymous, _) = Make(g => g.On("/repos/acme/app", """{"full_name":"acme/app","private":false,"visibility":"public","owner":{"login":"acme","type":"User"}}"""));
+        var none = new UsageReading((await anonymous.LookAsync(Repo(), null, "none", default)).Snapshot!);
+
+        Assert.False(none.HealthInputs().BillRead);
+        Assert.Null(none.Health.Status);                                         // nothing worked out from the repository's own meters
+        Assert.Equal("needs access", none.HealthInputs().Reasons["BilledUsd"]);
+        Assert.StartsWith(ArkRepoTracer.Analysis.PlanHealth.NotAvailable, none.Health.Verdict);
     }
 }

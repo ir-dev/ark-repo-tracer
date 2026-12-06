@@ -70,12 +70,14 @@ public sealed partial class ReportBuilder
             })
             .OrderByDescending(d => d.Lines).Take(14).ToList();
 
-        // One row per path: a lockfile rewritten fifty times is one finding, not fifty.
+        // One row per path: a lockfile rewritten fifty times is one finding, not fifty. "At HEAD" is about the path:
+        // old versions of a file that is still there (a busy README, a lockfile) are its history, not dead weight.
+        // Dead weight is what sits at paths that are gone, the same measure the ARK score's Footprint uses.
         code.BiggestBlobs = _head.BiggestBlobs.GroupBy(b => b.Path, StringComparer.Ordinal)
-            .Select(g => new BlobPoint(g.Key, g.Max(b => b.Size), g.Any(b => b.AtHead), g.Count()))
+            .Select(g => new BlobPoint(g.Key, g.Max(b => b.Size), _head.ByPath.ContainsKey(g.Key), g.Count()))
             .OrderByDescending(b => b.Bytes).Take(12).ToList();
         code.HistoryBlobBytes = _head.HistoryBlobBytes;
-        code.DeadWeightBytes = _head.BiggestBlobs.Where(b => !b.AtHead).Sum(b => b.Size);
+        code.DeadWeightBytes = _head.BiggestBlobs.Where(b => !_head.ByPath.ContainsKey(b.Path)).Sum(b => b.Size);
     }
 
     /// <summary>Hotspots after Tornhill: code that is both complicated and changed often is where defects and cost concentrate.</summary>

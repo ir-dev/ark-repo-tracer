@@ -1,0 +1,185 @@
+@using ArkRepoTracer.Analysis
+@{
+    ViewData["Title"] = "How the ARK score is decided";
+    ViewData["Description"] = "The rule book ARK Repo Tracer uses to score a repository: every rule, threshold, weight and step of the arithmetic, with a worked example.";
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var example = ScoreRuleBook.Score(ScoreRuleBook.Example);
+    var exampleTotal = example.Dimensions.Sum(d => d.Effective);
+    var exampleWhole = ScoreRuleBook.WholePercents(example.Dimensions.Select(d => d.Effective).ToList());
+    string Two(double v) => v.ToString(v == Math.Floor(v) ? "0" : "0.00", inv);
+}
+<div class="wrap narrow" style="padding-top:34px">
+    <p class="muted small">Rule book version @ScoreRuleBook.Version · <code>@ScoreRuleBook.File</code> · <a href="~/method/score.json">as JSON</a></p>
+    <h1>How the ARK score is decided</h1>
+    <p style="margin-top:10px;color:var(--ink-2)">The ARK score reads the repository itself: its history, the tree at HEAD, and the facts its host shows anyone. Eight dimensions each start at 100 and lose points by fixed rules; the overall score is their weighted mean. Everything below is rendered from the one file that scores every report, so this page and the score cannot disagree. AI contribution has <a href="~/method/ai">a rule book of its own</a>, and is never scored.</p>
+
+    <div class="card" style="margin-top:22px">
+        <h2>The principles</h2>
+        <ol class="plain-list" style="margin-top:10px">@foreach (var p in ScoreRuleBook.Principles) {<li>@p</li>}</ol>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>The formula, end to end</h2>
+        <ol class="plain-list" style="margin-top:10px">@foreach (var step in ScoreRuleBook.Formula) {<li>@step</li>}</ol>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>Grades, tones and priorities</h2>
+        <dl class="dl" style="margin-top:10px">
+            @for (var i = 0; i < ScoreRuleBook.Grades.Count; i++)
+            {
+                var g = ScoreRuleBook.Grades[i];
+                <dt>@g.Grade</dt><dd>@(i == ScoreRuleBook.Grades.Count - 1 ? $"below {ScoreRuleBook.Grades[i - 1].From}" : $"{g.From} and over")</dd>
+            }
+            <dt>Rounding</dt><dd>halves away from zero: 84.5 is 85</dd>
+            <dt>Bad or a warning</dt><dd>a deduction of @ScoreRuleBook.BadFromPoints points or more is shown as bad, a smaller one as a warning</dd>
+            <dt>Action priority</dt><dd>1 from @ScoreRuleBook.FirstPriorityFromPoints points, 2 from @ScoreRuleBook.SecondPriorityFromPoints, else 3; at most @ScoreRuleBook.MaxActions are listed</dd>
+            <dt>The cap</dt><dd>a credential of critical or high severity live at HEAD, outside tests, holds the overall score at @ScoreRuleBook.LiveCredentialCap or below</dd>
+        </dl>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h2>The dimensions</h2><p>Nominal weights add up to @ScoreRuleBook.Dimensions.Sum(d => d.Weight).</p></div></div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Dimension</th><th class="n">Weight</th><th>What it reads</th></tr></thead>
+                <tbody>
+                    @foreach (var d in ScoreRuleBook.Dimensions)
+                    {
+                        <tr><td><a href="#dim-@d.Key"><b>@d.Name</b></a><small>@d.Key</small></td><td class="n">@d.Weight</td><td>@d.Measures</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>The coverage rule</h2>
+        <ul class="plain-list" style="margin-top:10px">@foreach (var c in ScoreRuleBook.Coverage) {<li>@c</li>}</ul>
+    </div>
+
+    @foreach (var d in ScoreRuleBook.Dimensions)
+    {
+        var rules = ScoreRuleBook.Rules.Where(x => x.Dimension == d.Key).ToList();
+        <div class="card" style="margin-top:18px" id="dim-@d.Key">
+            <div class="card-head"><div><h2>@d.Name · weight @d.Weight</h2><p>@d.Measures Budget of its checks: @rules.Sum(x => x.MaxPoints) points.</p></div></div>
+            <div class="table-wrap">
+                <table class="rules">
+                    <thead><tr><th>Rule</th><th>Reads, and when it applies</th><th>Bands, in order</th></tr></thead>
+                    <tbody>
+                        @foreach (var x in rules)
+                        {
+                            <tr id="rule-@x.Id">
+                                <td><b>@x.Label</b><code>@x.Id</code><small>@(x.IsCheck ? $"budget {x.MaxPoints}" : "a note: never takes points")</small><small>@x.Source</small></td>
+                                <td>@x.Measures<small>Applies: @x.Applies.</small>@if (x.Note is not null) {<small>@x.Note</small>}</td>
+                                <td>
+                                    <ul class="plain-list small" style="padding-left:16px">
+                                        @foreach (var b in x.Bands)
+                                        {
+                                            <li>@b.Describe(x.Unit)@(b.Only is null ? "" : $" ({b.Only})"): <b>@b.Effect</b>@if (b.Action is not null) {<small>Action: @ScoreRuleBook.Readable(b.Action)@(b.Why is null ? "" : $". {ScoreRuleBook.Readable(b.Why)}")</small>}</li>
+                                        }
+                                        <li class="muted">no band matched: no factor, nothing taken</li>
+                                    </ul>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h2>What the inputs mean</h2><p>Values the rules read that are themselves worked out from others, and the file that works each one out. Every report stores the figures it was scored from.</p></div></div>
+        <div class="table-wrap">
+            <table class="rules">
+                <thead><tr><th>Input</th><th>Definition</th><th>Computed in</th></tr></thead>
+                <tbody>
+                    @foreach (var x in ScoreRuleBook.Definitions) { <tr><td><b>@x.Term</b></td><td>@x.Means</td><td><small>@x.Source</small></td></tr> }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <div class="card-head"><div><h2>Confidence</h2><p>The lower of two readings: how much history there is, and how much of the score rests on checks not measured.</p></div></div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Level</th><th>When</th><th>Note shown</th></tr></thead>
+                <tbody>
+                    @foreach (var c in ScoreRuleBook.Confidence) { <tr><td>@c.Level</td><td>@c.When</td><td>@c.Note</td></tr> }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:18px" id="example">
+        <div class="card-head"><div><h2>A worked example</h2><p>A small library by three people, @ScoreRuleBook.Example.Commits commits, CI configured but no runs reported by the host. Scored live by the same function as every report; a test holds it to these figures.</p></div></div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Dimension</th><th class="n">Lost</th><th class="n">Coverage</th><th class="n">Score</th><th class="n">Weight</th><th class="n">Effective</th><th class="n">Share</th><th class="n">Cost</th></tr></thead>
+                <tbody>
+                    @for (var i = 0; i < example.Dimensions.Count; i++)
+                    {
+                        var d = example.Dimensions[i];
+                        var lost = d.Rules.Sum(x => x.Points);
+                        var score = Math.Clamp(d.RawScore, 0, 100);
+                        var share = exampleTotal <= 0 ? 0 : d.Effective / exampleTotal;
+                        <tr><td>@d.Name</td><td class="n">@lost</td><td class="n">@((d.Coverage * 100).ToString("0.##", inv))%</td><td class="n">@Two(score)</td><td class="n">@d.Weight</td><td class="n">@d.Effective.ToString("0.###", inv)</td><td class="n">@exampleWhole[i]%</td><td class="n">@((share * (100 - score)).ToString("0.00", inv))</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @{
+            var rel = example.Dimensions.Single(d => d.Key == "reliability");
+        }
+        <p class="small" style="margin-top:10px">Reliability has one check not measured, the CI success rate (budget @ScoreRuleBook.CiSuccess.MaxPoints of @(rel.Rules.Where(x => x.State != ScoreRuleBook.NotApplicable).Sum(x => ScoreRuleBook.Find(x.Rule)!.MaxPoints))), so its coverage is @((rel.Coverage * 100).ToString("0.##", inv))%: its score is 100 − @rel.Rules.Sum(x => x.Points) × 1 ÷ @rel.Coverage.ToString("0.####", inv) = @rel.RawScore.ToString("0.00", inv), and its weight @rel.Weight × @rel.Coverage.ToString("0.####", inv) = @rel.Effective.ToString("0.###", inv).</p>
+        <p class="small">Unrounded, the costs add up to @((100 - example.RawOverall).ToString("0.00", inv)) (each is shown rounded), so the raw overall score is <b>@example.RawOverall.ToString("0.00", inv)</b>, rounded to <b>@example.Overall</b>, grade <b>@example.Grade</b>.</p>
+        <details class="more">
+            <summary>Every factor of the example</summary>
+            <ul class="plain-list small" style="margin-top:6px">
+                @foreach (var d in example.Dimensions)
+                {
+                    foreach (var f in d.Factors) { <li>@d.Name · @f.Label: @f.Value <span class="muted">(@f.Band)</span> <a class="muted" href="#rule-@f.Rule">@f.Rule</a></li> }
+                }
+            </ul>
+        </details>
+    </div>
+
+    <div class="card" style="margin-top:18px" id="plan-health">
+        <div class="card-head"><div><h2>Plan health</h2><p><b>@PlanHealthRuleBook.Note</b> Its rules live apart from the ARK score's, where the scorer cannot reach them.</p></div></div>
+        <div class="table-wrap">
+            <table class="rules">
+                <thead><tr><th>Rule</th><th>Reads, and when it applies</th><th>Bands, in order</th></tr></thead>
+                <tbody>
+                    @foreach (var x in PlanHealthRuleBook.Rules)
+                    {
+                        <tr id="rule-@x.Id">
+                            <td><b>@x.Label</b><code>@x.Id</code><small>@(x.IsCheck ? "moves the status" : "evidence: never moves the status")</small></td>
+                            <td>@x.Measures<small>Applies: @x.Applies.</small></td>
+                            <td><ul class="plain-list small" style="padding-left:16px">@foreach (var b in x.Bands) {<li>@b.Describe(x.Unit): <b>@b.Status</b></li>}</ul></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>Known limitations</h2>
+        <p class="small muted" style="margin-top:6px">Stated as they are. This version does not correct for them.</p>
+        <ul class="plain-list" style="margin-top:10px">
+            @foreach (var l in ScoreRuleBook.Limitations)
+            {
+                <li><b>@l.Title.</b> @l.Text <span class="small">@foreach (var id in l.Rules) {<a class="muted" href="#rule-@id">@id</a><text> </text>}</span></li>
+            }
+        </ul>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+        <h2>Changes</h2>
+        <dl class="dl" style="margin-top:10px">
+            @foreach (var c in ScoreRuleBook.Changelog.Reverse()) { <dt>Version @c.Version · @c.Date</dt><dd style="font-weight:400">@c.Change</dd> }
+        </dl>
+    </div>
+</div>
