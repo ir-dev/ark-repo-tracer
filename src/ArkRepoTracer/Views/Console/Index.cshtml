@@ -1,0 +1,12 @@
+@model ConsoleViewModel
+@{ ViewData["Title"] = "Console"; ViewData["NoIndex"] = true; }
+<section class="wrap" style="padding-block:2.5rem">
+    <h1>Console</h1>
+    <p>Signed in as <b>@Model.Name</b>@(Model.Email is { Length: > 0 } ? " (" + Model.Email + ")" : "").</p>
+    <p class="muted">Subject: @Model.Subject</p>
+    @if (Model.Claims.Count > 0)
+    {
+        <p>Access: @string.Join(", ", Model.Claims)</p>
+    }
+    <p><a href="~/console/signout">Sign out</a></p>
+</section>

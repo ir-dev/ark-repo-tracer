@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
+using Ark.oAuth;
 using ArkRepoTracer.Services;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
@@ -16,6 +17,7 @@ builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, relo
 builder.Services.Configure<TracerOptions>(builder.Configuration.GetSection("Tracer"));
 builder.Services.Configure<GitHubOptions>(builder.Configuration.GetSection("GitHub"));
 
+builder.Services.AddArkOidcClient(builder.Configuration);
 builder.Services.AddControllersWithViews();
 builder.Services.AddMemoryCache();
 builder.Services.AddAntiforgery(o =>
@@ -97,6 +99,8 @@ app.Use(async (context, next) =>
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseRateLimiter();
 app.MapControllers();
 

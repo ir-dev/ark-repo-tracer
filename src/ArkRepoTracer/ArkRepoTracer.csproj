@@ -11,6 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Ark.oAuth.Client" Version="2.4.9" />
     <PackageReference Include="Ark.Rapid.Database" Version="0.0.23" />
     <!-- Ark.Rapid.Database brings MySqlConnector 2.4.0, which has advisory GHSA-473q-m89c-ghf8 (fixed in 2.6.1).
          This application only ever opens its own SQLite file; the pin is here to keep the dependency audit clean. -->
