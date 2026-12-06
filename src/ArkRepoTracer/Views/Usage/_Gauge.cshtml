@@ -1,0 +1,57 @@
+@model Gauge
+@{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var tone = UsageIcons.Css(Model.Tone);
+    var chip = Model.Tone switch { Tone.Good => "good", Tone.Warn => "warn", Tone.Bad => "bad", _ => "" };
+    var pct = Math.Min(100, Model.Fraction * 100);
+    string P(double v) => v.ToString("0.#", inv);
+}
+<div class="card flat gauge @tone" id="g-@Model.Key">
+    <div class="gauge-head">
+        <h3>@Model.Title</h3>
+        <span class="chip @chip">@UsageIcons.Of(Model.Tone)@Model.Status</span>
+    </div>
+    <p class="gauge-val"><b>@Model.UsedText</b> <span>@Model.LimitText</span></p>
+
+    @if (Model.Limit is > 0 && Model.Used is { } used)
+    {
+        <div class="gauge-track" role="meter" aria-label="@Model.Title" aria-valuemin="0" aria-valuemax="@P(Model.Limit.Value)" aria-valuenow="@P(Math.Min(used, Model.Limit.Value))"
+             aria-valuetext="@Model.UsedText @Model.LimitText">
+            <div class="meter @tone"><i style="width:@P(pct)%"></i></div>
+            @foreach (var (at, label) in Model.Marks ?? [])
+            {
+                <span class="mark-tick" style="left:@P(Math.Clamp(at, 0, 1) * 100)%" data-tip="@label" tabindex="0" aria-label="@label"></span>
+            }
+            @if (Model.Pace is { } pace)
+            {
+                var tip = $"{P(pace * 100)}% of the month has passed. A bar beyond this mark is running ahead of the month.";
+                <span class="pace" style="left:@P(pace * 100)%" data-tip="@tip" tabindex="0" aria-label="@tip"></span>
+            }
+        </div>
+        <div class="gauge-scale">
+            <span>@(Model.Fraction > 1 ? $"{Model.Fraction * 100:0}% used, past the limit" : $"{P(Model.Fraction * 100)}% used")</span>
+            @if (Model.Pace is { } gone)
+            {
+                <span>@P(gone * 100)% of the month gone</span>
+            }
+        </div>
+    }
+    else if (Model.Tone == Tone.Locked)
+    {
+        <div class="gauge-track" aria-hidden="true"><div class="meter locked"></div></div>
+    }
+
+    @if (Model.Needs is { } needs)
+    {
+        <p class="gauge-needs">@UsageIcons.Lock<span>Grant <b>@needs</b> to see this.</span></p>
+    }
+    @if (Model.Detail is { } detail)
+    {
+        <p class="gauge-detail">@detail</p>
+    }
+    <p class="gauge-what">@Model.What</p>
+    @if (Model.Source.Length > 0)
+    {
+        <p class="gauge-src">@Model.Source</p>
+    }
+</div>

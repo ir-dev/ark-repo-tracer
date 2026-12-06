@@ -7,6 +7,36 @@ using Microsoft.Extensions.Options;
 
 namespace ArkRepoTracer.Services;
 
+/// <summary>One answer from a provider's API, with what it said about the caller's access. Dispose it to free the body.</summary>
+/// <param name="Status">The HTTP status, or <see cref="NotAsked"/> when the call was not made (the host asked for room, or did not answer).</param>
+/// <param name="Doc">The body, when it was a success (or an earlier answer that still stands).</param>
+/// <param name="AcceptedPermissions">GitHub's <c>X-Accepted-GitHub-Permissions</c>: what a fine-grained token needs for this call.</param>
+/// <param name="OAuthScopes">GitHub's <c>X-OAuth-Scopes</c>: the scopes a classic token or OAuth grant carries.</param>
+/// <param name="TokenExpires">GitHub's <c>github-authentication-token-expiration</c>, as sent.</param>
+/// <param name="Rate">The rate-limit window the call was counted against.</param>
+/// <param name="Message">The host's own words, from the body of a refusal.</param>
+public sealed record ApiAnswer(int Status, JsonDocument? Doc, string? AcceptedPermissions = null, string? OAuthScopes = null,
+    string? TokenExpires = null, RateWindow? Rate = null, string? Message = null) : IDisposable
+{
+    public const int NotAsked = 0;
+    public bool Ok => Doc is not null;
+    public void Dispose() => Doc?.Dispose();
+}
+
+/// <summary>A rate-limit window as the host reported it on an answer.</summary>
+public sealed record RateWindow(long Limit, long Remaining, long Used, DateTimeOffset Reset, string? Resource)
+{
+    public static RateWindow? Of(HttpResponseMessage response)
+    {
+        long? N(string name) => response.Headers.TryGetValues(name, out var v) &&
+                                long.TryParse(v.FirstOrDefault(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : null;
+        if (N("x-ratelimit-limit") is not { } limit || N("x-ratelimit-remaining") is not { } remaining) return null;
+        var reset = N("x-ratelimit-reset") is { } r ? DateTimeOffset.FromUnixTimeSeconds(r) : DateTimeOffset.UtcNow.AddHours(1);
+        return new RateWindow(limit, remaining, N("x-ratelimit-used") ?? limit - remaining, reset,
+            response.Headers.TryGetValues("x-ratelimit-resource", out var res) ? res.FirstOrDefault() : null);
+    }
+}
+
 /// <summary>
 /// Best-effort calls to the hosting provider's REST API: repository facts and recent CI runs. Every method returns
 /// null when the provider does not answer; a trace never fails because of this class.
@@ -47,18 +77,22 @@ public sealed class ProviderClient
     /// </summary>
     /// <param name="lent">The bearer is a visitor's credential. Nothing fetched with one is kept after the call.</param>
     /// <param name="patience">How long to wait for this host's turn. Null is the short wait of a visitor on a page.</param>
-    private async Task<JsonDocument?> GetJsonAsync(string url, string? bearer, bool lent, CancellationToken ct, string? accept = null, TimeSpan? patience = null)
+    private async Task<JsonDocument?> GetJsonAsync(string url, string? bearer, bool lent, CancellationToken ct, string? accept = null, TimeSpan? patience = null) =>
+        (await GetAsync(url, bearer, lent, ct, accept, patience)).Doc;
+
+    /// <summary>The same GET as <see cref="GetJsonAsync"/>, with the status and what the host said about the caller's access.</summary>
+    private async Task<ApiAnswer> GetAsync(string url, string? bearer, bool lent, CancellationToken ct, string? accept = null, TimeSpan? patience = null)
     {
         var host = new Uri(url).Host;
         var key = lent ? null : $"api:{(bearer is null ? "anon" : "host")}:{url}";
         var kept = key is not null && _cache.TryGetValue(key, out Kept? found) ? found : null;
-        if (kept is not null && _gate.Now - kept.At < Fresh) return JsonDocument.Parse(kept.Body);
+        if (kept is not null && _gate.Now - kept.At < Fresh) return new ApiAnswer(200, JsonDocument.Parse(kept.Body));
 
         try
         {
             using var turn = await _gate.CallAsync(host, own: !lent, ct, patience);
             // The host asked to be left alone. What is already known is better than asking anyway.
-            if (turn is null) return kept is null ? null : JsonDocument.Parse(kept.Body);
+            if (turn is null) return new ApiAnswer(kept is null ? ApiAnswer.NotAsked : 200, kept is null ? null : JsonDocument.Parse(kept.Body));
 
             // Redirects are not followed automatically (the handler is configured that way). A renamed repository
             // redirects within the same host; that single hop is followed by hand, anything else is dropped.
@@ -72,10 +106,14 @@ public sealed class ProviderClient
 
                 using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 var status = (int)response.StatusCode;
-                // GitHub's secondary limits arrive as a plain 403; only the message tells them from "forbidden".
-                var limited = status is 403 or 429 &&
-                              Encoding.UTF8.GetString(await ReadAsync(response, 4096, cut: true, ct) ?? []).Contains("rate limit", StringComparison.OrdinalIgnoreCase);
+                // The start of a refusal says why. GitHub's secondary limits arrive as a plain 403, and only the
+                // message tells them from "forbidden".
+                var refusal = status >= 400 ? Encoding.UTF8.GetString(await ReadAsync(response, 4096, cut: true, ct) ?? []) : "";
+                var limited = status is 403 or 429 && refusal.Contains("rate limit", StringComparison.OrdinalIgnoreCase);
                 _gate.Observe(host, own: !lent, response, limited);
+                ApiAnswer Answer(JsonDocument? doc) => new(status, doc, Header(response, "X-Accepted-GitHub-Permissions"),
+                    Header(response, "X-OAuth-Scopes"), Header(response, "github-authentication-token-expiration"), RateWindow.Of(response),
+                    status >= 400 ? MessageOf(refusal) : null);
 
                 if (status is 301 or 302 or 307 or 308 && hop == 0 && response.Headers.Location is { IsAbsoluteUri: true } to &&
                     to.Scheme == Uri.UriSchemeHttps && to.Host.Equals(host, StringComparison.OrdinalIgnoreCase))
@@ -86,27 +124,51 @@ public sealed class ProviderClient
                 if (status == 304 && kept is not null)
                 {
                     _cache.Set(key!, kept with { At = _gate.Now }, TimeSpan.FromHours(6));
-                    return JsonDocument.Parse(kept.Body);
+                    return Answer(JsonDocument.Parse(kept.Body)) with { Status = 200 };
                 }
                 // Turned away for asking too often: the earlier answer still stands. Any other refusal is an answer.
-                if (status is 403 or 429 && (limited || _gate.Resting(host, own: !lent) is not null) && kept is not null) return JsonDocument.Parse(kept.Body);
-                if (!response.IsSuccessStatusCode) return null;
+                if (status is 403 or 429 && (limited || _gate.Resting(host, own: !lent) is not null) && kept is not null) return Answer(JsonDocument.Parse(kept.Body));
+                if (!response.IsSuccessStatusCode) return Answer(null);
 
-                if (await ReadAsync(response, MaxBodyBytes, cut: false, ct) is not { } body) return null;
+                if (await ReadAsync(response, MaxBodyBytes, cut: false, ct) is not { } body) return Answer(null);
                 var doc = JsonDocument.Parse(body);
                 if (key is not null && response.Headers.ETag is { } etag && body.Length <= MaxKeptBytes)
                     _cache.Set(key, new Kept(etag.ToString(), body, _gate.Now), TimeSpan.FromHours(6));
-                return doc;
+                return Answer(doc);
             }
-            return null;
+            return new ApiAnswer(ApiAnswer.NotAsked, null);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
             if (ct.IsCancellationRequested) throw;
             _log.LogDebug("Provider call failed: {Error}", ex.Message);
-            return null;
+            return new ApiAnswer(ApiAnswer.NotAsked, null);
         }
     }
+
+    private static string? Header(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out var values) ? NullIfEmpty(string.Join(", ", values)) : null;
+
+    /// <summary>The "message" of a JSON refusal, short and on one line. Null when the body is not one.</summary>
+    private static string? MessageOf(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && Str(doc.RootElement, "message") is { } m
+                ? (m.Length > 200 ? m[..200] + "…" : m).ReplaceLineEndings(" ")
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// A GET on the GitHub API, for a caller that has to know why an answer was refused (the plan and usage page).
+    /// With a visitor's credential nothing is kept. Without one, the host's metadata token (if any) is used, so the
+    /// caller must show nothing from a repository that turns out to be private.
+    /// </summary>
+    public Task<ApiAnswer> GitHubAsync(string pathAndQuery, RepoCredential? credential, CancellationToken ct, TimeSpan? patience = null) =>
+        GetAsync(_gitHub.ApiBase + pathAndQuery, GitHubBearer(credential), Lent(credential), ct, GitHubJson, patience);
 
     /// <summary>The body, up to <paramref name="max"/> bytes. A longer one is cut there, or refused (null).</summary>
     private static async Task<byte[]?> ReadAsync(HttpResponseMessage response, int max, bool cut, CancellationToken ct)

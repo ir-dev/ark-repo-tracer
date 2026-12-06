@@ -33,6 +33,47 @@
     return n;
   }
 
+  // Writes a line of status into a ".read" strip: text or nodes, set with textContent only.
+  function sayIn(target, nodes, isError) {
+    if (!target) return;
+    target.textContent = "";
+    target.classList.toggle("err", !!isError);
+    (Array.isArray(nodes) ? nodes : [nodes]).forEach(function (n) { target.appendChild(typeof n === "string" ? el("span", null, n) : n); });
+  }
+
+  // A one-time approval on GitHub (the device flow). ui names the elements: go, wait, code, link, state; fail(message)
+  // reports a refusal to start. purpose asks for the scopes of that page. onGranted(handle) runs once, when approved.
+  function deviceFlow(ui, purpose, approvedText, onGranted) {
+    var timer = null;
+    if (!ui.go) return { stop: function () { } };
+    ui.go.addEventListener("click", function () {
+      ui.go.disabled = true;
+      post("/auth/github/device", purpose ? { purpose: purpose } : {}).then(function (r) {
+        ui.go.disabled = false;
+        if (!r.ok) { ui.fail(r.message || "GitHub did not start the authorisation."); return; }
+        ui.wait.hidden = false;
+        ui.code.textContent = r.code;
+        ui.link.href = r.url;
+        ui.link.textContent = r.url.replace(/^https?:\/\//, "");
+        ui.state.textContent = "Waiting for you to approve…";
+        clearInterval(timer);
+        timer = setInterval(function () {
+          post("/auth/github/device/poll", { handle: r.handle }).then(function (p) {
+            if (p.state === "granted") {
+              clearInterval(timer);
+              ui.state.textContent = approvedText;
+              onGranted(r.handle);
+            } else if (p.state === "denied" || p.state === "expired" || p.state === "error") {
+              clearInterval(timer);
+              ui.state.textContent = p.message || "The authorisation did not complete.";
+            }
+          }).catch(function () { /* keep waiting */ });
+        }, Math.max(2, r.interval || 5) * 1000);
+      }).catch(function () { ui.go.disabled = false; });
+    });
+    return { stop: function () { clearInterval(timer); ui.wait.hidden = true; } };
+  }
+
   // ---------- theme ----------
   var themeBtn = $("theme");
   if (themeBtn) {
@@ -76,7 +117,7 @@
   if (form) {
     var input = $("repo"), go = $("go"), read = $("read"), access = $("access"), steps = $("steps");
     var hint = read.firstElementChild.cloneNode(true);
-    var grant = null, pollTimer = null, seq = 0, busy = false;
+    var grant = null, seq = 0, busy = false, device = null;
 
     var setStep = function (n) {
       if (!steps) return;
@@ -87,11 +128,7 @@
       });
     };
 
-    var say = function (nodes, isError) {
-      read.textContent = "";
-      read.classList.toggle("err", !!isError);
-      (Array.isArray(nodes) ? nodes : [nodes]).forEach(function (n) { read.appendChild(typeof n === "string" ? el("span", null, n) : n); });
-    };
+    var say = function (nodes, isError) { sayIn(read, nodes, isError); };
 
     var resolve = function () {
       var value = input.value.trim();
@@ -119,8 +156,7 @@
       access.hidden = true;
       $("token").value = "";
       $("username").value = "";
-      $("device-wait").hidden = true;
-      clearInterval(pollTimer);
+      if (device) device.stop();
       grant = null;
       setStep(1);
     };
@@ -180,35 +216,105 @@
     };
     form.addEventListener("submit", function (e) { e.preventDefault(); start(); });
 
-    var deviceGo = $("device-go");
-    if (deviceGo) {
-      deviceGo.addEventListener("click", function () {
-        deviceGo.disabled = true;
-        post("/auth/github/device", {}).then(function (r) {
-          deviceGo.disabled = false;
-          if (!r.ok) { $("access-msg").textContent = r.message || "GitHub did not start the authorisation."; return; }
-          $("device-wait").hidden = false;
-          $("device-code").textContent = r.code;
-          $("device-url").href = r.url;
-          $("device-url").textContent = r.url.replace(/^https?:\/\//, "");
-          $("device-state").textContent = "Waiting for you to approve…";
-          clearInterval(pollTimer);
-          pollTimer = setInterval(function () {
-            post("/auth/github/device/poll", { handle: r.handle }).then(function (p) {
-              if (p.state === "granted") {
-                clearInterval(pollTimer);
-                grant = r.handle;
-                $("device-state").textContent = "Approved. Starting the trace…";
-                start();
-              } else if (p.state === "denied" || p.state === "expired" || p.state === "error") {
-                clearInterval(pollTimer);
-                $("device-state").textContent = p.message || "The authorisation did not complete.";
-              }
-            }).catch(function () { /* keep waiting */ });
-          }, Math.max(2, r.interval || 5) * 1000);
-        }).catch(function () { deviceGo.disabled = false; });
+    device = deviceFlow({
+      go: $("device-go"), wait: $("device-wait"), code: $("device-code"), link: $("device-url"), state: $("device-state"),
+      fail: function (m) { $("access-msg").textContent = m; }
+    }, null, "Approved. Starting the trace…", function (handle) { grant = handle; start(); });
+  }
+
+  // ---------- plan and usage ----------
+  // One form on both pages: on the first a text box, on a look a hidden field with the repository. The access panel,
+  // the token and the one-time approval are the same on both.
+  var uform = $("usage-form");
+  if (uform) {
+    var uinput = $("usage-repo"), ugo = $("usage-go"), uread = $("usage-read"), uaccess = $("usage-access"), utoken = $("u-token");
+    var uhint = uread && uread.firstElementChild ? uread.firstElementChild.cloneNode(true) : null;
+    var ubusy = false, ugrant = null, useq = 0, udevice = null;
+    var usay = function (nodes, isError) { sayIn(uread, nodes, isError); };
+    var buttons = function (off) {
+      [ugo, $("u-lend")].forEach(function (b) { if (b) b.disabled = off; });
+      document.querySelectorAll('button[form="usage-form"]').forEach(function (b) { b.disabled = off; });
+    };
+
+    var openAccess = function (r) {
+      uaccess.hidden = false;
+      if (r) {
+        if (r.org === true || r.org === false) uaccess.setAttribute("data-org", r.org ? "true" : "false");
+        else uaccess.removeAttribute("data-org");
+        uaccess.querySelectorAll('[data-fill="owner"]').forEach(function (n) { n.textContent = r.owner ? "@" + r.owner : ""; });
+        uaccess.querySelectorAll('[data-fill="repo"]').forEach(function (n) { n.textContent = r.repo || "this repository"; });
+        $("usage-access-title").textContent = r.refused ? "That access was not enough" : "Lend read access for one look";
+        $("usage-access-msg").textContent = r.message || "";
+      }
+      utoken.focus();
+      uaccess.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
+    var closeAccess = function () {
+      uaccess.hidden = true;
+      utoken.value = "";
+      if (udevice) udevice.stop();
+      ugrant = null;
+    };
+    document.querySelectorAll("[data-open-access]").forEach(function (b) { b.addEventListener("click", function () { openAccess(null); }); });
+    $("u-access-cancel").addEventListener("click", closeAccess);
+
+    // On the first page, say how the pasted text reads while it is typed (offline: nothing is asked of GitHub).
+    if (uinput.type === "text") {
+      var uresolve = function () {
+        var value = uinput.value.trim();
+        var mine = ++useq;
+        if (!value) { if (uhint) usay(uhint.cloneNode(true)); return; }
+        post("/trace/resolve", { input: value }).then(function (r) {
+          if (mine !== useq || ubusy) return;
+          if (!r.ok) { usay(r.message || "That does not look like a repository.", true); return; }
+          var github = r.provider === "GitHub";
+          var parts = [el("span", github ? "chip good" : "chip warn", r.provider), el("b", null, r.name)];
+          if (!github) parts.push(el("span", null, "Plan and usage reads GitHub repositories for now."));
+          if (r.hasCredential) parts.push(el("span", "chip warn", "credential found in the link"));
+          usay(parts);
+        }).catch(function () { /* offline while typing: stay quiet */ });
+      };
+      var udebounce;
+      uinput.addEventListener("input", function () {
+        clearTimeout(udebounce);
+        udebounce = setTimeout(uresolve, 220);
+        if (!uaccess.hidden) closeAccess();
       });
+      if (uinput.value.trim()) uresolve();
     }
+
+    var look = function () {
+      var value = uinput.value.trim();
+      if (!value || ubusy) return;
+      ubusy = true;
+      buttons(true);
+      usay([el("span", "chip spin", "asking GitHub"), el("span", null, "About eight questions, one a second, so this takes around ten seconds.")]);
+      post("/usage/check", { input: value, token: utoken.value, grant: ugrant }).then(function (r) {
+        ubusy = false;
+        buttons(false);
+        utoken.value = "";   // never keep a token in the page longer than the one request
+        ugrant = null;       // one approval, one look
+        if (r.status === "ready") {
+          usay("Done. Opening the figures…");
+          window.location.href = r.url;
+        } else if (r.status === "auth") {
+          usay([el("span", "chip warn", r.refused ? "not enough access" : "needs access"), el("span", null, r.message)]);
+          openAccess(r);
+        } else {
+          usay(r.message || "That repository could not be read.", true);
+        }
+      }).catch(function () {
+        ubusy = false;
+        buttons(false);
+        usay("Could not reach this host. Check your connection and try again.", true);
+      });
+    };
+    uform.addEventListener("submit", function (e) { e.preventDefault(); look(); });
+
+    udevice = deviceFlow({
+      go: $("u-device-go"), wait: $("u-device-wait"), code: $("u-device-code"), link: $("u-device-url"), state: $("u-device-state"),
+      fail: function (m) { $("usage-access-msg").textContent = m; }
+    }, "usage", "Approved. Looking…", function (handle) { ugrant = handle; look(); });
   }
 
   // ---------- progress page ----------

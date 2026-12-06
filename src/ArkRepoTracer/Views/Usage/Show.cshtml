@@ -1,0 +1,346 @@
+@model UsageShowModel
+@{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var r = Model.Reading;
+    var s = r.Snapshot;
+    var f = s.Facts;
+    ViewData["Title"] = "Plan and usage · " + f.FullName;
+    ViewData["NoIndex"] = true;
+    var day = s.At.UtcDateTime.Day;
+    var daysInMonth = (int)(r.MonthEnd - r.MonthStart).TotalDays;
+    var tone = UsageIcons.Css(r.VerdictTone);
+    var billing = s.Billing;
+    var plans = GitHubPlans.For(f.OwnerIsOrg);
+    var accountWord = f.OwnerIsOrg ? "organization" : "account";
+    var lentButRefused = s.Lent && r.Locked.Count > 0;
+    var lockedMeters = r.Account.Concat(r.Repository).Count(g => g.Tone == Tone.Locked);
+    var expires = s.At + UsageLooks.Keep;
+    var access = new UsageAccessModel(Model.DeviceFlow, Open: !s.Lent && r.Locked.Count > 0, f.OwnerIsOrg, f.Owner, f.FullName,
+        Title: lentButRefused ? "Look again with more access" : "Lend read access for one look");
+    string P(double v) => v.ToString("0.#", inv);
+}
+
+<section class="report-head usage-head">
+    <div class="wrap">
+        <p class="muted small">Plan and usage · read at @s.At.UtcDateTime.ToString("HH:mm", inv) UTC on @Fmt.Date(s.At)</p>
+        <h1>@f.FullName</h1>
+        <div class="meta">
+            <span class="chip">GitHub</span>
+            <span class="chip @(f.Private ? "plum" : "")">@f.Visibility</span>
+            <span class="chip">@(f.OwnerIsOrg ? "Organization" : "Personal account") @@@f.Owner</span>
+            <span class="chip @(r.Plan is null ? "warn" : "good")">@r.PlanName</span>
+            <span class="chip @(s.Lent ? "fair" : "")">@(s.Lent ? (s.Access == "device" ? "with your approval on GitHub" : "with the token you lent") : "without access")</span>
+            @if (f.Archived) { <span class="chip warn">archived</span> }
+            @if (f.Fork) { <span class="chip">fork</span> }
+        </div>
+
+        <div class="month" aria-label="The billing month">
+            <div class="split">
+                <b>@r.MonthStart.UtcDateTime.ToString("MMMM yyyy", inv)</b>
+                <span class="muted small">Day @day of @daysInMonth · included usage starts again on @r.MonthEnd.UtcDateTime.ToString("d MMMM", inv), in @Fmt.Count(r.DaysLeft, "day")</span>
+            </div>
+            <div class="meter month-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@P(r.MonthGone * 100)" aria-label="Share of the month gone"><i style="width:@P(r.MonthGone * 100)%"></i></div>
+        </div>
+    </div>
+</section>
+
+<div class="wrap stack">
+    <div class="card verdict-card">
+        <div class="verdict-row">
+            <span class="status-icon @tone">@UsageIcons.Of(r.VerdictTone)</span>
+            <p class="verdict">@r.Verdict</p>
+        </div>
+        <div class="kpis four" style="margin-top:18px">
+            <div class="kpi"><b>@(r.Plan?.Name.Replace("GitHub ", "") ?? (s.Plan?.RawName ?? "—"))</b><span>Plan</span>@if (r.Plan is { } kp) {<em>@UsageReading.Money(kp.IncludedComputeUsd) of Actions compute a month</em>}</div>
+            <div class="kpi @(r.BilledSoFar > 0 ? "bad" : billing is null ? "" : "good")"><b>@(billing is null ? "—" : UsageReading.Money(r.BilledSoFar))</b><span>Billed so far this month</span>@if (billing is null) {<em>needs access</em>} else if (billing.Lines.Count > 0) {<em><a href="#bill">What it is for</a></em>}</div>
+            <div class="kpi"><b>@r.DaysLeft</b><span>Days until the allowances start again</span></div>
+            <div class="kpi"><b>@(s.Runs is { } kr ? Fmt.N(kr.Total) : "—")</b><span>Workflow runs here this month</span></div>
+        </div>
+        <div class="read-legend">
+            <span><span class="eg" aria-hidden="true"><i></i><s></s></span>Bar: used, out of what the plan includes</span>
+            <span><span class="eg mark" aria-hidden="true"><s></s></span>Dark mark: how much of the month has passed. A bar past it is running ahead.</span>
+        </div>
+    </div>
+
+    @* Without access the panel below is already open and says it all. With access, a refusal is told here and the panel waits. *@
+    @if (lentButRefused)
+    {
+        <div class="note plain">
+            @UsageIcons.Lock
+            <div>
+                <p><b>GitHub refused @Fmt.Count(r.Locked.Count, "question") with the access you lent@(lockedMeters > 0 ? $", so {Fmt.Count(lockedMeters, "meter")} stay locked" : "").</b>
+                    Each locked one says what to add. A token cannot be changed in place: create one with the missing permission and look again.</p>
+                <p style="margin-top:10px"><button class="btn small" type="button" data-open-access>Lend different access</button></p>
+            </div>
+        </div>
+    }
+    <form id="usage-form" class="look-form" autocomplete="off" novalidate>
+        <input type="hidden" id="usage-repo" name="input" value="@f.FullName" />
+        <partial name="_Access" model="access" />
+        <div class="read" id="usage-read" aria-live="polite"></div>
+    </form>
+
+    <section class="section" id="account">
+        <header>
+            <h2>This month, against the plan</h2>
+            <p>Everything the @accountWord <b>@@@f.Owner</b> used this month, across all its repositories, against what @(r.Plan?.Name ?? "its plan") includes.</p>
+        </header>
+        <div class="grid g3 gauges">
+            @foreach (var g in r.Account)
+            {
+                <partial name="_Gauge" model="g" />
+            }
+        </div>
+
+        @if (r.Runners.Count > 0 && r.Runners.Sum(x => x.Minutes) > 0)
+        {
+            var total = r.Runners.Sum(x => x.Minutes);
+            var css = new Dictionary<string, string> { ["Linux"] = "bg-c1", ["Windows"] = "bg-c2", ["macOS"] = "bg-c3", ["Other"] = "bg-c4" };
+            <div class="card flat" style="margin-top:18px">
+                <div class="card-head"><div><h3>Actions compute by runner</h3><p>The same minute costs more on some runners: Windows about 1.7 times Linux, macOS about 10 times.</p></div></div>
+                <div class="segbar" role="img" aria-label="Actions minutes by runner family">
+                    @foreach (var (family, minutes, gross) in r.Runners.Where(x => x.Minutes > 0))
+                    {
+                        <i class="@css.GetValueOrDefault(family, "bg-other")" style="flex:@P(minutes / total * 100)" data-tip="@family: @Fmt.N((long)Math.Round(minutes)) min, @UsageReading.Money(gross)"></i>
+                    }
+                </div>
+                <div class="legend">
+                    @foreach (var (family, minutes, gross) in r.Runners)
+                    {
+                        <span><i class="@css.GetValueOrDefault(family, "bg-other")"></i>@family · @Fmt.N((long)Math.Round(minutes)) min · @UsageReading.Money(gross)</span>
+                    }
+                </div>
+            </div>
+        }
+    </section>
+
+    <section class="section" id="repository">
+        <header>
+            <h2>This repository</h2>
+            <p>What <b>@f.FullName</b> itself takes up, and its part in the month.</p>
+        </header>
+        <div class="grid g3 gauges">
+            @foreach (var g in r.Repository)
+            {
+                <partial name="_Gauge" model="g" />
+            }
+            @if (r.Token is { } token)
+            {
+                <partial name="_Gauge" model="token" />
+            }
+        </div>
+
+        @if (s.Runs is { } runs)
+        {
+            var monthShort = r.MonthStart.UtcDateTime.ToString("MMM", inv);
+            var points = runs.Days.Select(d => ($"{d.Day} {monthShort}", d.Minutes)).ToList();
+            var decided = runs.Succeeded + runs.Failed + runs.Cancelled + runs.Other;
+            <div class="card flat" style="margin-top:18px">
+                <div class="card-head">
+                    <div>
+                        <h3>Workflow runs this month</h3>
+                        <p>@Fmt.Count(runs.Total, "run") since the 1st@(runs.Read < runs.Total ? $" (the newest {Fmt.N(runs.Read)} read)" : ""), @P(runs.WallMinutes) minutes from start to finish. Run time is not billed time: billing counts each job, rounded up to the minute, at its runner's price, and a public repository runs free.</p>
+                    </div>
+                </div>
+                @if (runs.Read > 0)
+                {
+                    @Charts.Columns(points, "minutes of run time", "Minutes of workflow run time per day this month", 170, "c1", Math.Max(1, points.Count / 8))
+                    @if (decided > 0)
+                    {
+                        <div class="segbar outcomes" role="img" aria-label="How the runs ended" style="margin-top:14px">
+                            @if (runs.Succeeded > 0) { <i class="ok" style="flex:@runs.Succeeded" data-tip="Succeeded: @runs.Succeeded"></i> }
+                            @if (runs.Failed > 0) { <i class="failed" style="flex:@runs.Failed" data-tip="Failed: @runs.Failed"></i> }
+                            @if (runs.Cancelled > 0) { <i class="cancelled" style="flex:@runs.Cancelled" data-tip="Cancelled: @runs.Cancelled"></i> }
+                            @if (runs.Other > 0) { <i class="other" style="flex:@runs.Other" data-tip="Other or still running: @runs.Other"></i> }
+                        </div>
+                        <div class="legend">
+                            <span><i class="ok"></i>Succeeded @runs.Succeeded</span>
+                            <span><i class="failed"></i>Failed @runs.Failed</span>
+                            <span><i class="cancelled"></i>Cancelled @runs.Cancelled</span>
+                            @if (runs.Other > 0) { <span><i class="other"></i>Other or still running @runs.Other</span> }
+                        </div>
+                    }
+                    <details class="more">
+                        <summary>Show as a table</summary>
+                        <div class="table-wrap">
+                            <table>
+                                <thead><tr><th>Day</th><th class="n">Runs</th><th class="n">Minutes of run time</th></tr></thead>
+                                <tbody>
+                                    @foreach (var d in runs.Days.Where(d => d.Runs > 0))
+                                    {
+                                        <tr><td>@d.Day @monthShort</td><td class="n">@d.Runs</td><td class="n">@P(d.Minutes)</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                }
+                else
+                {
+                    <p class="empty">No workflow runs this month yet.</p>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="section" id="plans">
+        <header>
+            <h2>The plan, and the others</h2>
+            <p>What each plan for @(f.OwnerIsOrg ? "organizations" : "personal accounts") includes every month, as GitHub publishes it (checked @GitHubPlans.Checked.ToString("d MMM yyyy", inv)).
+                @(r.Plan is not null ? "The account's plan is highlighted." : s.Plan is { } raw ? $"GitHub names the plan \"{raw.RawName}\", which this table does not know, so none is highlighted." : "The plan was not visible, so none is highlighted.")
+                Public repositories run Actions free on standard runners, whatever the plan.</p>
+        </header>
+        <div class="card flat">
+            <div class="table-wrap">
+                <table class="plans">
+                    <thead>
+                        <tr>
+                            <th>Included</th>
+                            @foreach (var p in plans)
+                            {
+                                <th class="@(p == r.Plan ? "yours" : "")">@p.Name.Replace("GitHub ", "")@(p == r.Plan ? " · yours" : "")</th>
+                            }
+                            @if (billing is not null) { <th class="used">Used this month</th> }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in r.PlanRows)
+                        {
+                            <tr>
+                                <td><b>@row.Name</b>@if (row.Means.Length > 0) {<small>@row.Means</small>}</td>
+                                @foreach (var p in plans)
+                                {
+                                    <td class="@(p == r.Plan ? "yours" : "")">@row.Value(p)</td>
+                                }
+                                @if (billing is not null) { <td class="used">@(row.Yours ?? "—")</td> }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <section class="section" id="limits">
+        <header>
+            <h2>Limits on every plan</h2>
+            <p>These hold whichever plan the account is on, and paying more does not lift them.</p>
+        </header>
+        <div class="card flat">
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Limit</th><th>Value</th><th>What it means</th></tr></thead>
+                    <tbody>
+                        @foreach (var (limit, value, means) in GitHubPlans.EveryPlan)
+                        {
+                            <tr><td><b>@limit</b></td><td style="white-space:nowrap">@value</td><td>@means</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    @if (billing is not null)
+    {
+        <section class="section" id="bill">
+            <header>
+                <h2>Everything GitHub counted this month</h2>
+                <p>The usage report as GitHub sends it, added up per product. <b>Value</b> is the list price of what was used; <b>covered</b> is what the plan's included usage and free use (public repositories, self-hosted runners) took off; <b>billed</b> is what is left to pay.</p>
+            </header>
+            <div class="card flat">
+                @if (billing.Lines.Count == 0)
+                {
+                    <p class="empty">GitHub counted nothing for this @accountWord this month yet.</p>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr><th data-sort="s">Product</th><th data-sort="s">SKU</th><th class="n" data-sort="n">Used</th><th class="n" data-sort="n">This repository</th><th class="n" data-sort="n">Value</th><th class="n" data-sort="n">Covered</th><th class="n" data-sort="n">Billed</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var line in billing.Lines)
+                                {
+                                    <tr>
+                                        <td>@line.Product</td>
+                                        <td><code>@line.Sku</code></td>
+                                        <td class="n" data-v="@line.Quantity.ToString(inv)">@UsageReading.Quantity(line, line.Quantity)</td>
+                                        <td class="n" data-v="@line.RepoQuantity.ToString(inv)">@(line.RepoQuantity > 0 ? UsageReading.Quantity(line, line.RepoQuantity) : "—")</td>
+                                        <td class="n" data-v="@line.Gross.ToString(inv)">@UsageReading.Money(line.Gross)</td>
+                                        <td class="n" data-v="@line.Discount.ToString(inv)">@UsageReading.Money(line.Discount)</td>
+                                        <td class="n @(line.Net > 0 ? "t-bad" : "")" data-v="@line.Net.ToString(inv)">@UsageReading.Money(line.Net)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <td colspan="4"><b>Total</b></td>
+                                    <td class="n"><b>@UsageReading.Money(billing.Lines.Sum(l => l.Gross))</b></td>
+                                    <td class="n"><b>@UsageReading.Money(billing.Lines.Sum(l => l.Discount))</b></td>
+                                    <td class="n @(r.BilledSoFar > 0 ? "t-bad" : "")"><b>@UsageReading.Money(r.BilledSoFar)</b></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    <section class="section" id="asked">
+        <header>
+            <h2>What was asked, and what GitHub answered</h2>
+            <p>Every question this look put to GitHub. A refusal says what GitHub wanted instead.</p>
+        </header>
+        <div class="grid g2">
+            <div class="card flat">
+                <ul class="asks">
+                    @foreach (var ask in s.Asks)
+                    {
+                        <li class="@UsageIcons.Css(ask.State)">
+                            @UsageIcons.Of(ask.State)
+                            <div>
+                                <b>@ask.What</b> <span class="muted small">@UsageIcons.Word(ask.State)</span>
+                                @if (ask.Needs is { } needs) {<small>Needs: @needs</small>}
+                                @if (ask.Note is { } note) {<small>@note</small>}
+                            </div>
+                        </li>
+                    }
+                </ul>
+            </div>
+            <div class="card flat">
+                <h3>The access behind this look</h3>
+                <dl class="dl" style="margin-top:12px">
+                    <dt>Access</dt><dd>@(s.Access switch { "device" => "A one-time approval on GitHub", "token" => "A token you lent", _ => "None: only what GitHub shows anyone" })</dd>
+                    @if (s.Scopes is { } scopes) { <dt>Scopes</dt><dd>@scopes</dd> }
+                    @if (s.TokenLogin is { } login) { <dt>Token of</dt><dd>@@@login</dd> }
+                    @if (s.TokenExpires is { } exp) { <dt>Token expires</dt><dd>@exp</dd> }
+                    <dt>Requests</dt><dd>@Fmt.Count(s.Calls, "request") to api.github.com, the last at @s.LastCall.UtcDateTime.ToString("HH:mm:ss", inv) UTC</dd>
+                    @if (s.Lent) { <dt>The credential</dt><dd>Wiped from memory as soon as the last request was answered. It was never written down.</dd> }
+                    <dt>This page</dt><dd>Kept in memory for this browser until @expires.UtcDateTime.ToString("HH:mm", inv) UTC, then forgotten.</dd>
+                </dl>
+                <p style="margin-top:14px">
+                    @if (s.Lent)
+                    {
+                        <button class="btn quiet small" type="button" data-open-access>Look again</button>
+                        <span class="muted small">A look again needs the access again: none was kept.</span>
+                    }
+                    else
+                    {
+                        <button class="btn quiet small" type="submit" form="usage-form">Look again</button>
+                    }
+                    <a class="btn quiet small" href="~/?repo=@Uri.EscapeDataString(f.FullName)">Trace its history</a>
+                </p>
+            </div>
+        </div>
+        <p class="muted small" style="margin-top:14px">Allowances as GitHub publishes them, checked @GitHubPlans.Checked.ToString("d MMM yyyy", inv):
+            @for (var i = 0; i < GitHubPlans.Sources.Count; i++)
+            {
+                var (title, url) = GitHubPlans.Sources[i];
+                <a href="@url" target="_blank" rel="noopener noreferrer">@title</a>@(i < GitHubPlans.Sources.Count - 1 ? " · " : "")
+            }
+        </p>
+    </section>
+</div>

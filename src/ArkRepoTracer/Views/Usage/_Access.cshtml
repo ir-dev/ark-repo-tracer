@@ -1,0 +1,72 @@
+@model UsageAccessModel
+@{
+    var org = Model.OwnerIsOrg switch { true => "true", false => "false", _ => null };
+    var ownerAt = Model.Owner is { Length: > 0 } o ? "@" + o : "";
+}
+<div class="card tone warn access usage-access" id="usage-access" data-org="@org" hidden="@(!Model.Open)">
+    <h2 id="usage-access-title">@Model.Title</h2>
+    <p id="usage-access-msg" style="margin-top:6px">@Model.Message</p>
+
+    <div class="grant-map">
+        <p class="small muted">What each grant lets this page show:</p>
+        <ul>
+            <li><b>Actions: Read-only</b> <span>the Actions cache, artifacts and workflow runs, for a private repository</span></li>
+            <li data-for="user"><b>Plan: Read-only</b> <span>a personal account's plan, and this month's usage and bill</span></li>
+            <li data-for="org"><b>Administration: Read-only</b> <span>an organization's plan, seats, and this month's usage and bill</span></li>
+        </ul>
+    </div>
+
+    @if (Model.DeviceFlow)
+    {
+        <div id="u-device">
+            <div class="actions">
+                <button class="btn" id="u-device-go" type="button">Approve on GitHub</button>
+                <span class="muted small">Nothing to create: approve a one-time code on github.com. GitHub's approval can only ask for whole scopes (<code>repo</code>, <code>user</code>, <code>read:org</code>); this page only reads.</span>
+            </div>
+            <div id="u-device-wait" hidden style="margin-top:14px">
+                <p>Open <a id="u-device-url" href="#" target="_blank" rel="noopener noreferrer">github.com/login/device</a> and enter this code:</p>
+                <p style="margin-top:10px"><span class="device-code" id="u-device-code"></span></p>
+                <p class="muted small" id="u-device-state" style="margin-top:8px">Waiting for you to approve…</p>
+            </div>
+            <div class="or">or lend a fine-grained token, which can be held to reading only</div>
+        </div>
+    }
+
+    <p><b>A fine-grained personal access token</b> <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" class="small">Create one on GitHub</a></p>
+
+    <div class="grant-for" data-for="user">
+        <h4>For a repository of a personal account</h4>
+        <ol>
+            <li><b>Resource owner:</b> the account itself <span data-fill="owner">@ownerAt</span>. GitHub shows a plan and a bill only to its own account.</li>
+            <li><b>Repository access:</b> Only select repositories, and pick <span data-fill="repo">@(Model.Repo ?? "this repository")</span>.</li>
+            <li><b>Repository permissions → Actions:</b> Read-only. <small>Metadata: Read-only is added by GitHub on its own.</small></li>
+            <li><b>Account permissions → Plan:</b> Read-only.</li>
+            <li><b>Expiration:</b> 7 days or less. Revoke it when you are done.</li>
+        </ol>
+    </div>
+    <div class="grant-for" data-for="org">
+        <h4>For a repository of an organization</h4>
+        <ol>
+            <li><b>Resource owner:</b> the organization <span data-fill="owner">@ownerAt</span>. It may have to approve the token before it works.</li>
+            <li><b>Repository access:</b> Only select repositories, and pick <span data-fill="repo">@(Model.Repo ?? "this repository")</span>.</li>
+            <li><b>Repository permissions → Actions:</b> Read-only.</li>
+            <li><b>Organization permissions → Administration:</b> Read-only. <small>GitHub shows an organization's plan and bill only to its owners and billing managers, so the token has to be theirs.</small></li>
+            <li><b>Expiration:</b> 7 days or less. Revoke it when you are done.</li>
+        </ol>
+    </div>
+
+    <div class="fields solo">
+        <label class="field">Token
+            <input class="input" id="u-token" name="token" type="password" autocomplete="off" spellcheck="false" maxlength="4096" />
+        </label>
+    </div>
+    <div class="actions">
+        <button class="btn" id="u-lend" type="submit">Lend access and look</button>
+        <button class="btn quiet" id="u-access-cancel" type="button">Not now</button>
+    </div>
+    <ul class="promise">
+        <li>Used for one look: about eight read requests, sent only to api.github.com.</li>
+        <li>Held in memory for those requests and then wiped. Never written to disk, to a log, or into the page.</li>
+        <li>What GitHub answered is kept in this host's memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for this browser only, and then forgotten.</li>
+    </ul>
+</div>

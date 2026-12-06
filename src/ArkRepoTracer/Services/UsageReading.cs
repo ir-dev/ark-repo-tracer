@@ -1,0 +1,415 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace ArkRepoTracer.Services;
+
+public enum Tone { Good, Warn, Bad, Locked, None }
+
+/// <summary>
+/// One meter on the page: how much of something is used against what the plan includes or what GitHub allows.
+/// </summary>
+/// <param name="What">One line on what it is, for someone who has never heard of it.</param>
+/// <param name="Used">Null when it could not be read (then <paramref name="Needs"/> or <paramref name="Detail"/> says why).</param>
+/// <param name="Limit">Null when there is nothing to measure against (the plan is not known).</param>
+/// <param name="Pace">For something used up over the month: the share of the month gone. The meter marks it, so running ahead shows.</param>
+/// <param name="Marks">Other points on the scale worth a tick, as (fraction of the limit, label).</param>
+/// <param name="Source">Where the numbers came from.</param>
+public sealed record Gauge(
+    string Key, string Title, string What,
+    double? Used, double? Limit, string UsedText, string LimitText,
+    Tone Tone, string Status,
+    double? Pace = null, string? Detail = null, string Source = "", string? Needs = null,
+    IReadOnlyList<(double At, string Label)>? Marks = null)
+{
+    public double Fraction => Used is { } u && Limit is > 0 and var l ? Math.Max(0, u / l) : 0;
+}
+
+/// <summary>A row of the plan comparison: a figure per plan, and what this account used, when known.</summary>
+public sealed record PlanRow(string Name, string Means, Func<GitHubPlans.Plan, string> Value, string? Yours = null);
+
+/// <summary>
+/// What a <see cref="UsageSnapshot"/> means: the meters, the verdict, and the figures for the plan table. Pure: it
+/// reads the snapshot and the published allowances, and asks nobody anything.
+/// </summary>
+public sealed class UsageReading
+{
+    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    public UsageSnapshot Snapshot { get; }
+    public DateTimeOffset MonthStart { get; }
+    public DateTimeOffset MonthEnd { get; }
+    /// <summary>The share of the billing month that has passed, 0 to 1.</summary>
+    public double MonthGone { get; }
+    public int DaysLeft { get; }
+
+    public GitHubPlans.Plan? Plan => Snapshot.Plan?.Plan;
+    public bool IsOrg => Snapshot.Facts.OwnerIsOrg;
+    public string PlanName => Plan?.Name ?? (Snapshot.Plan is { } p ? $"GitHub plan \"{p.RawName}\"" : "Plan not visible");
+
+    /// <summary>The account as a whole, this month.</summary>
+    public IReadOnlyList<Gauge> Account { get; }
+    /// <summary>This repository.</summary>
+    public IReadOnlyList<Gauge> Repository { get; }
+    /// <summary>The lent token's own API allowance, when a token was lent.</summary>
+    public Gauge? Token { get; }
+
+    /// <summary>Actions compute this month by runner family: (family, minutes, gross).</summary>
+    public IReadOnlyList<(string Family, double Minutes, decimal Gross)> Runners { get; }
+    public decimal BilledSoFar { get; }
+    public IReadOnlyList<Ask> Locked { get; }
+
+    public UsageReading(UsageSnapshot snapshot)
+    {
+        Snapshot = snapshot;
+        var at = snapshot.At.ToUniversalTime();
+        MonthStart = new DateTimeOffset(at.Year, at.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        MonthEnd = MonthStart.AddMonths(1);
+        MonthGone = Math.Clamp((at - MonthStart).TotalHours / (MonthEnd - MonthStart).TotalHours, 0, 1);
+        DaysLeft = (int)Math.Ceiling((MonthEnd - at).TotalDays);
+        Locked = snapshot.Asks.Where(a => a.State is AskState.Locked or AskState.Refused).ToList();
+
+        var lines = snapshot.Billing?.Lines ?? [];
+        BilledSoFar = lines.Sum(l => l.Net);
+        Runners = lines.Where(l => Kind(l) == UsageKind.Compute && IsProduct(l, "actions"))
+            .GroupBy(l => GitHubPlans.Family(l.Sku))
+            .Select(g => (g.Key, g.Sum(l => l.Quantity), g.Sum(l => l.Gross)))
+            .OrderByDescending(r => r.Item3).ToList();
+
+        Account = BuildAccount(lines).ToList();
+        Repository = BuildRepository(lines).ToList();
+        Token = BuildToken();
+    }
+
+    private double HoursGone => Math.Max(1, (Snapshot.At.ToUniversalTime() - MonthStart).TotalHours);
+
+    /// <summary>
+    /// The average stored so far this month, in GB, from storage lines of the bill. GitHub counts storage in GB-hours
+    /// (a GB kept for an hour); a line in GB-months is turned into hours first.
+    /// </summary>
+    internal double AverageGb(IEnumerable<BillLine> lines) =>
+        lines.Sum(l => l.Unit.Contains("month", StringComparison.OrdinalIgnoreCase) ? l.Quantity * (MonthEnd - MonthStart).TotalHours : l.Quantity) / HoursGone;
+
+    // ---------- the account ----------
+
+    private IEnumerable<Gauge> BuildAccount(IReadOnlyList<BillLine> lines)
+    {
+        var billing = Snapshot.Billing is not null;
+        var billingAsk = Snapshot.Asks.FirstOrDefault(a => a.Key == "billing");
+        var plan = Plan;
+
+        // Actions compute: the plan includes an amount of money's worth, spent at each runner's price.
+        {
+            var compute = lines.Where(l => Kind(l) == UsageKind.Compute && IsProduct(l, "actions")).ToList();
+            var gross = compute.Sum(l => l.Gross);
+            var net = compute.Sum(l => l.Net);
+            var minutes = compute.Sum(l => l.Quantity);
+            var limit = plan?.IncludedComputeUsd;
+            var detail = billing
+                ? $"{Fmt.N((long)Math.Round(minutes))} minutes on GitHub-hosted runners" +
+                  (limit is { } inc && gross < inc ? $" · about {Fmt.N((long)((inc - gross) / GitHubPlans.LinuxRate))} Linux minutes left" : "")
+                : null;
+            yield return Consumable("compute", "Actions compute",
+                "Minutes on GitHub-hosted runners in private repositories, priced per runner. Public repositories run free.",
+                billing ? (double)gross : null, (double?)limit, Money(gross), limit is { } l ? $"of {Money(l)} included" : "included amount depends on the plan",
+                net, detail, billingAsk, "Live from GitHub billing", compute: true);
+        }
+
+        // Storage shared by Actions artifacts and GitHub Packages, billed by the GB-hour.
+        {
+            var storage = lines.Where(l => Kind(l) == UsageKind.Storage && (IsProduct(l, "actions") || IsProduct(l, "packages")) && !l.Sku.Contains("cache", StringComparison.OrdinalIgnoreCase)).ToList();
+            var avg = AverageGb(storage);
+            yield return Level("storage", "Actions and Packages storage",
+                "Workflow artifacts and packages, measured as the average stored over the month so far.",
+                billing ? avg : null, plan?.SharedStorageGb, Gb(avg), plan is { } p ? $"of {Mb(p.SharedStorageMb)} included" : "included amount depends on the plan",
+                storage.Sum(l => l.Net), billingAsk, "Live from GitHub billing (GB-hours, averaged)");
+        }
+
+        // Packages data transfer out.
+        {
+            var transfer = lines.Where(l => Kind(l) == UsageKind.Transfer && IsProduct(l, "packages")).ToList();
+            var gb = transfer.Sum(l => l.Quantity);
+            yield return Consumable("packages", "Packages data transfer",
+                "Downloads of packages from private repositories. Public packages, and uploads, are free.",
+                billing ? gb : null, plan?.PackagesTransferGb, Gb(gb), plan is { } p ? $"of {Gb(p.PackagesTransferGb)} included" : "included amount depends on the plan",
+                transfer.Sum(l => l.Net), null, billingAsk, "Live from GitHub billing");
+        }
+
+        // Git LFS storage and bandwidth.
+        {
+            var lfs = lines.Where(l => IsProduct(l, "lfs")).ToList();
+            var stored = lfs.Where(l => Kind(l) == UsageKind.Storage).ToList();
+            var avg = AverageGb(stored);
+            yield return Level("lfs-storage", "Git LFS storage",
+                "Large files kept outside the repository with Git LFS, as the average stored this month.",
+                billing ? avg : null, plan?.LfsStorageGib, Gb(avg), plan is { } p ? $"of {Gb(p.LfsStorageGib)} included" : "included amount depends on the plan",
+                stored.Sum(l => l.Net), billingAsk, "Live from GitHub billing (GB-hours, averaged)");
+
+            var moved = lfs.Where(l => Kind(l) == UsageKind.Transfer).ToList();
+            var gb = moved.Sum(l => l.Quantity);
+            yield return Consumable("lfs-bandwidth", "Git LFS bandwidth",
+                "Large files downloaded through Git LFS this month.",
+                billing ? gb : null, plan?.LfsBandwidthGib, Gb(gb), plan is { } p2 ? $"of {Gb(p2.LfsBandwidthGib)} included" : "included amount depends on the plan",
+                moved.Sum(l => l.Net), null, billingAsk, "Live from GitHub billing");
+        }
+
+        // Codespaces: a free quota for personal accounts only.
+        if (!IsOrg)
+        {
+            var cs = lines.Where(l => IsProduct(l, "codespaces")).ToList();
+            var coreHours = cs.Where(l => Kind(l) == UsageKind.Compute).Sum(l => l.Quantity * Cores(l.Sku));
+            yield return Consumable("codespaces", "Codespaces compute",
+                "Cloud development machines, counted in core hours: a 2-core machine for one hour is 2.",
+                billing ? coreHours : null, plan?.CodespacesCoreHours, $"{coreHours.ToString("0.#", Inv)} core h",
+                plan?.CodespacesCoreHours is { } q ? $"of {q:0} core hours included" : "included amount depends on the plan",
+                cs.Where(l => Kind(l) == UsageKind.Compute).Sum(l => l.Net), null, billingAsk, "Live from GitHub billing");
+        }
+
+        // Seats, for an organization on a paid plan.
+        if (Snapshot.Plan is { Seats: > 0 and var seats, FilledSeats: var filled })
+        {
+            var f = (filled ?? 0) / (double)seats;
+            yield return new Gauge("seats", "Seats", "Members who take up a paid seat, against the seats bought.",
+                filled ?? 0, seats, Fmt.N(filled ?? 0), $"of {Fmt.N(seats)} seats", f >= 1 ? Tone.Warn : Tone.Good,
+                f >= 1 ? "Every seat is taken" : $"{Fmt.N(seats - (filled ?? 0))} free", Source: "Live from GitHub (the organization's plan)");
+        }
+    }
+
+    // ---------- the repository ----------
+
+    private IEnumerable<Gauge> BuildRepository(IReadOnlyList<BillLine> lines)
+    {
+        var facts = Snapshot.Facts;
+
+        // Size against GitHub's advice: ideally under 1 GB, and under 5 GB strongly recommended.
+        {
+            var gb = facts.SizeKb / (1024.0 * 1024);
+            var (tone, status) = gb < GitHubPlans.RepoIdealGb ? (Tone.Good, "Comfortable")
+                : gb < GitHubPlans.RepoStrongGb ? (Tone.Warn, $"Above GitHub's ideal of {GitHubPlans.RepoIdealGb:0} GB")
+                : (Tone.Bad, $"Past GitHub's {GitHubPlans.RepoStrongGb:0} GB recommendation");
+            yield return new Gauge("size", "Repository size", "Everything git keeps for this repository, all history included.",
+                gb, GitHubPlans.RepoStrongGb, Fmt.Bytes(facts.SizeKb * 1024), $"of {GitHubPlans.RepoStrongGb:0} GB GitHub recommends at most",
+                tone, status, Source: "GitHub's repository facts (refreshed by GitHub from time to time)",
+                Marks: [(GitHubPlans.RepoIdealGb / GitHubPlans.RepoStrongGb, $"{GitHubPlans.RepoIdealGb:0} GB ideal")]);
+        }
+
+        // Actions cache, against this repository's limit.
+        if (Snapshot.Cache is { } cache)
+        {
+            var gb = cache.Bytes / (1024.0 * 1024 * 1024);
+            var f = gb / cache.LimitGb;
+            var (tone, status) = f >= 1 ? (Tone.Warn, "Full: the oldest caches are being evicted")
+                : f >= 0.85 ? (Tone.Warn, "Nearly full")
+                : (Tone.Good, cache.Count == 0 ? "Empty" : "Plenty of room");
+            yield return new Gauge("cache", "Actions cache", "Dependencies and build outputs workflows keep between runs.",
+                gb, cache.LimitGb, Fmt.Bytes(cache.Bytes), $"of {cache.LimitGb:0.#} GB" + (cache.LimitRead ? " (this repository's limit)" : ""),
+                tone, status, Detail: $"{Fmt.Count(cache.Count, "cache")}. Past the limit GitHub evicts the least recently used; it bills only if the limit was raised.",
+                Source: "Live from GitHub (refreshed about every five minutes)");
+        }
+        else yield return Missing("cache", "Actions cache", "Dependencies and build outputs workflows keep between runs.", $"of {GitHubPlans.CacheGbPerRepo:0} GB");
+
+        // Artifacts kept by this repository, against the storage the plan includes for the whole account.
+        if (Snapshot.Artifacts is { } a)
+        {
+            var gb = a.LiveBytes / (1024.0 * 1024 * 1024);
+            var limit = Plan?.SharedStorageGb;
+            var f = limit is > 0 ? gb / limit.Value : 0;
+            var partial = a.Read < a.Total ? $" (the newest {Fmt.N(a.Read)} of {Fmt.N(a.Total)} read)" : "";
+            yield return new Gauge("artifacts", "Artifacts of this repository", "Files workflows saved, until they expire. They count toward the account's storage.",
+                gb, limit, Fmt.Bytes(a.LiveBytes), Plan is { } sp ? $"of {Mb(sp.SharedStorageMb)} the plan includes for the whole account" : "kept now",
+                limit is null ? Tone.None : f >= 1 ? Tone.Bad : f >= 0.8 ? Tone.Warn : Tone.Good,
+                limit is null ? $"{Fmt.Count(a.Live, "artifact")} kept" : f >= 1 ? "More than the plan includes" : f >= 0.8 ? "Getting close" : "Plenty of room",
+                Detail: $"{Fmt.Count(a.Live, "artifact")} kept, {Fmt.N(a.Expired)} expired{partial}.", Source: "Live from GitHub");
+        }
+        else yield return Missing("artifacts", "Artifacts of this repository", "Files workflows saved, until they expire.", "kept now");
+
+        // This repository's share of the month's Actions compute.
+        {
+            var compute = lines.Where(l => Kind(l) == UsageKind.Compute && IsProduct(l, "actions")).ToList();
+            if (Snapshot.Billing is not null)
+            {
+                var mine = compute.Sum(l => l.RepoGross);
+                var all = compute.Sum(l => l.Gross);
+                var share = all > 0 ? (double)(mine / all) : 0;
+                yield return new Gauge("repo-compute", "This repository's Actions compute", "Its part of the account's Actions compute this month.",
+                    (double)mine, all > 0 ? (double)all : null, Money(mine), all > 0 ? $"of {Money(all)} across the account" : "nothing used across the account yet",
+                    Tone.None, all > 0 ? $"{share * 100:0}% of the account's" : "Nothing yet",
+                    Detail: $"{Fmt.N((long)Math.Round(compute.Sum(l => l.RepoQuantity)))} minutes" + (Snapshot.Facts.Private ? "" : ". A public repository runs free on standard runners."),
+                    Source: "Live from GitHub billing");
+            }
+        }
+    }
+
+    private Gauge? BuildToken()
+    {
+        if (!Snapshot.Lent || Snapshot.Rate is not { } rate || rate.Limit <= 0) return null;
+        var f = rate.Remaining / (double)rate.Limit;
+        // The bar fills with what was used, like every other meter; the number is what is left.
+        return new Gauge("rate", "Your token's API allowance", "Requests the token may make to GitHub's API this hour, for any tool that uses it.",
+            Math.Max(0, rate.Limit - rate.Remaining), rate.Limit, Fmt.N(rate.Remaining), $"of {Fmt.N(rate.Limit)} left this hour",
+            f < 0.1 ? Tone.Warn : Tone.Good, f < 0.1 ? "Nearly spent" : "Plenty left",
+            Detail: $"Renews at {rate.Reset.UtcDateTime.ToString("HH:mm", Inv)} UTC. This look used {Fmt.Count(Snapshot.Calls, "request")}.",
+            Source: "Live from GitHub (rate-limit headers)");
+    }
+
+    // ---------- judging a meter ----------
+
+    /// <summary>Something used up over the month: judged against the limit and against the pace of the month.</summary>
+    private Gauge Consumable(string key, string title, string what, double? used, double? limit, string usedText, string limitText,
+        decimal billed, string? detail, Ask? ask, string source, bool compute = false)
+    {
+        if (used is null) return Unread(key, title, what, limit, limitText, ask);
+        var (tone, status) = Judge(used.Value, limit, billed, MonthGone, compute);
+        return new Gauge(key, title, what, used, limit, usedText, limitText, tone, status, MonthGone, detail, source + Since(limit));
+    }
+
+    /// <summary>Something stored: judged by how full it is, without the month's pace.</summary>
+    private Gauge Level(string key, string title, string what, double? used, double? limit, string usedText, string limitText, decimal billed, Ask? ask, string source)
+    {
+        if (used is null) return Unread(key, title, what, limit, limitText, ask);
+        var (tone, status) = Judge(used.Value, limit, billed, null, compute: false);
+        return new Gauge(key, title, what, used, limit, usedText, limitText, tone, status, null, null, source + Since(limit));
+    }
+
+    private static string Since(double? limit) => limit is null ? "" : $" · allowance as GitHub publishes it, checked {GitHubPlans.Checked.ToString("d MMM yyyy", Inv)}";
+
+    /// <summary>
+    /// good, warn or bad, with words for it. Anything billed is "over". Running ahead of the month is a warning, with
+    /// the day it would run out. For Actions compute, GitHub counts free public-repository minutes in the same total,
+    /// so a total past the allowance with nothing billed is reported as exactly that.
+    /// </summary>
+    internal (Tone, string) Judge(double used, double? limit, decimal billed, double? pace, bool compute)
+    {
+        if (billed > 0) return (Tone.Bad, $"Over the included amount: {Money(billed)} billed so far");
+        if (limit is not > 0) return (Tone.None, used > 0 ? "Used this month" : "Nothing used yet");
+        var f = used / limit.Value;
+        if (f >= 1) return compute ? (Tone.Warn, "Past the included amount, nothing billed yet") : (Tone.Bad, "All of the included amount is used");
+        if (pace is > 0.03 and var p && f > p * 1.05 && f > 0.1)
+        {
+            var runsOut = MonthStart + TimeSpan.FromHours((Snapshot.At.ToUniversalTime() - MonthStart).TotalHours / f);
+            if (runsOut < MonthEnd) return (Tone.Warn, $"On pace to run out around {runsOut.UtcDateTime.ToString("d MMM", Inv)}");
+        }
+        if (f >= 0.8) return (Tone.Warn, "Getting close");
+        return (Tone.Good, used <= 0 ? "Nothing used yet" : "Plenty of room");
+    }
+
+    private Gauge Unread(string key, string title, string what, double? limit, string limitText, Ask? ask) => ask?.State switch
+    {
+        AskState.Locked => new Gauge(key, title, what, null, limit, "—", limitText, Tone.Locked, "Needs access", Needs: ask.Needs),
+        AskState.Refused => new Gauge(key, title, what, null, limit, "—", limitText, Tone.Locked, "Not granted", Needs: ask.Needs, Detail: ask.Note),
+        _ => new Gauge(key, title, what, null, limit, "—", limitText, Tone.None, "Not available", Detail: ask?.Note),
+    };
+
+    private Gauge Missing(string key, string title, string what, string limitText) =>
+        Unread(key, title, what, null, limitText, Snapshot.Asks.FirstOrDefault(a => a.Key == key));
+
+    // ---------- the verdict ----------
+
+    /// <summary>One sentence on where the account stands.</summary>
+    public string Verdict
+    {
+        get
+        {
+            var all = Account.Concat(Repository).ToList();
+            var bad = all.Where(g => g.Tone == Tone.Bad).ToList();
+            var warn = all.Where(g => g.Tone == Tone.Warn).ToList();
+            var flagged = bad.Concat(warn).ToList();
+            var named = string.Join("; ", flagged.Take(3).Select(g => $"{g.Title} ({char.ToLowerInvariant(g.Status[0])}{g.Status[1..]})")) +
+                        (flagged.Count > 3 ? $"; and {flagged.Count - 3} more below" : "");
+            const string lend = "Lend read access to see the plan and this month's usage against it.";
+            if (Snapshot.Billing is null && Snapshot.Plan is null)
+                return flagged.Count == 0
+                    ? $"The repository itself is in good shape. {lend}"
+                    : $"{Things(flagged.Count)} in the repository itself: {named}. {lend}";
+            if (flagged.Count == 0)
+                return Plan is { } p
+                    ? $"Everything is inside {p.Name}'s included usage, with {Fmt.Count(DaysLeft, "day")} of the month to go."
+                    : $"Nothing is close to a limit, with {Fmt.Count(DaysLeft, "day")} of the month to go.";
+            return $"{Things(flagged.Count)}: {named}.";
+        }
+    }
+
+    public Tone VerdictTone
+    {
+        get
+        {
+            var all = Account.Concat(Repository).ToList();
+            return all.Any(g => g.Tone == Tone.Bad) ? Tone.Bad : all.Any(g => g.Tone == Tone.Warn) ? Tone.Warn : Snapshot.Billing is null && Snapshot.Plan is null ? Tone.Locked : Tone.Good;
+        }
+    }
+
+    private static string Things(int n) => n == 1 ? "One thing needs attention" : $"{n} things need attention";
+
+    // ---------- the plan table ----------
+
+    /// <summary>The rows of the plan comparison, with this month's use beside them when the bill was read.</summary>
+    public IReadOnlyList<PlanRow> PlanRows
+    {
+        get
+        {
+            string? Used(string key) => Account.FirstOrDefault(g => g.Key == key) is { Used: not null } g ? g.UsedText : null;
+            var rows = new List<PlanRow>
+            {
+                new("Actions compute", "Each month, on GitHub-hosted runners in private repositories",
+                    p => $"{Money(p.IncludedComputeUsd)} ≈ {Fmt.N(p.LinuxMinutes)} Linux min", Used("compute")),
+                new("Actions and Packages storage", "Artifacts and packages, shared", p => Mb(p.SharedStorageMb), Used("storage")),
+                new("Packages data transfer", "Each month", p => Gb(p.PackagesTransferGb), Used("packages")),
+                new("Git LFS storage", "", p => Gb(p.LfsStorageGib), Used("lfs-storage")),
+                new("Git LFS bandwidth", "Each month", p => Gb(p.LfsBandwidthGib), Used("lfs-bandwidth")),
+            };
+            if (!IsOrg)
+                rows.Add(new("Codespaces", "Each month, personal accounts only",
+                    p => p.CodespacesCoreHours is { } h ? $"{h:0} core h · {p.CodespacesStorageGbMonth:0} GB-month" : "—", Used("codespaces")));
+            rows.Add(new("Concurrent jobs", "GitHub-hosted runners at once (macOS)", p => $"{p.ConcurrentJobs} ({p.ConcurrentMacJobs} macOS)"));
+            rows.Add(new("Actions cache", "Per repository", _ => $"{GitHubPlans.CacheGbPerRepo:0} GB", Snapshot.Cache is { } c ? Fmt.Bytes(c.Bytes) + " here" : null));
+            return rows;
+        }
+    }
+
+    // ---------- reading the bill ----------
+
+    internal enum UsageKind { Compute, Storage, Transfer, Other }
+
+    /// <summary>
+    /// What a line of the bill measures, from its unit: minutes or hours are compute, GB-hours (or GB-months) are
+    /// storage, plain gigabytes are data moved. GitHub's spelling of units varies, so only the letters are compared.
+    /// </summary>
+    internal static UsageKind Kind(BillLine line)
+    {
+        var u = Regex.Replace(line.Unit.ToLowerInvariant(), "[^a-z]", "");
+        if (u.Contains("minute") || u is "min" or "mins" || u.Contains("hour") && !u.Contains("gigabyte") && !u.StartsWith("gb")) return UsageKind.Compute;
+        if (u.Contains("gigabytehour") || u.Contains("gbhour") || u.Contains("gigabytemonth") || u.Contains("gbmonth")) return UsageKind.Storage;
+        if (u.Contains("gigabyte") || u is "gb" or "gbs" or "gib") return UsageKind.Transfer;
+        return UsageKind.Other;
+    }
+
+    /// <summary>Products are matched on their letters only: "Git LFS", "git_lfs" and "gitlfs" are one product.</summary>
+    internal static bool IsProduct(BillLine line, string product) =>
+        Regex.Replace(line.Product.ToLowerInvariant(), "[^a-z]", "").Contains(product);
+
+    /// <summary>The cores of a Codespaces machine, from its SKU ("…_4_core" is 4). One when the SKU does not say.</summary>
+    internal static double Cores(string sku) =>
+        Regex.Match(sku, @"(\d+)\s*[-_ ]?core", RegexOptions.IgnoreCase) is { Success: true } m ? double.Parse(m.Groups[1].Value, Inv) : 1;
+
+    public static string Money(decimal v) => v.ToString(v >= 100 ? "$#,0" : "$#,0.00", Inv);
+
+    /// <summary>An allowance GitHub states in MB: 500 MB, 1 GB, 50 GB.</summary>
+    public static string Mb(int mb) => Fmt.Bytes(mb * 1024L * 1024);
+
+    public static string Gb(double gb) => gb switch
+    {
+        <= 0 => "0 GB",
+        < 1 => $"{(gb * 1024).ToString("0", Inv)} MB",
+        < 10 => $"{gb.ToString("0.##", Inv)} GB",
+        _ => $"{gb.ToString("0.#", Inv)} GB",
+    };
+
+    /// <summary>The quantity of a bill line in its own unit, written for people.</summary>
+    public static string Quantity(BillLine line, double quantity) => Kind(line) switch
+    {
+        UsageKind.Compute when Regex.Replace(line.Unit.ToLowerInvariant(), "[^a-z]", "").Contains("minute") => $"{Fmt.N((long)Math.Round(quantity))} min",
+        UsageKind.Compute => $"{quantity.ToString("0.#", Inv)} h",
+        UsageKind.Storage => $"{quantity.ToString("#,0.#", Inv)} GB-h",
+        UsageKind.Transfer => Gb(quantity),
+        _ => $"{quantity.ToString("#,0.##", Inv)} {line.Unit}".Trim(),
+    };
+}

@@ -1,8 +1,23 @@
 ﻿@model HomeViewModel
-@{ ViewData["Title"] = "Trace any git repository, first commit to last"; }
+@{
+    ViewData["Title"] = "Trace any git repository, first commit to last";
+    // ARK Repo Tracer's own badge, embedded the way a report tells a visitor to embed theirs. Addressed on this
+    // host, so the page's img-src 'self' allows it wherever the application runs.
+    var self = Model.SelfBadge;
+    var selfLink = self is null ? "" : Url.Content("~/" + self.RepoKey);
+    var selfSvg = $"{selfLink}/{ReportAddress.BadgeSvg}";
+    var selfLabel = self is null ? "" : BadgeRenderer.Label(self);
+}
 
 <section class="hero">
     <div class="wrap">
+        @if (self is not null)
+        {
+            <p class="self-score">
+                <a href="@selfLink"><img src="@selfSvg" alt="@selfLabel" /></a>
+                <span>ARK Repo Tracer traces itself. <a href="#show-score">Put your own score in your README</a></span>
+            </p>
+        }
         <h1>Every repository has a story. <em>Read all of it.</em></h1>
         <p class="lede">Paste a repository. ARK Repo Tracer walks its history from the first commit to the last and hands back one honest report: who built it, how it is holding up, and what is hiding in it.</p>
 
@@ -90,7 +105,47 @@
     </div>
 </section>
 
-<section class="band" id="handling">
+@if (self is not null)
+{
+    // The same three snippets a report gives, here for this application's own repository.
+    var href = $"{Model.BaseUrl}{selfLink}";
+    var svg = $"{Model.BaseUrl}{selfSvg}";
+    var js = $"{Model.BaseUrl}{selfLink}/{ReportAddress.BadgeJs}";
+    var card = $"{selfSvg}?layout=vertical&size=l";
+    const string alt = "ARK score";
+    <section class="band" id="show-score">
+        <div class="wrap">
+            <h2>Show the score where people look</h2>
+            <p class="sub">Every traced repository gets a badge for its README, a profile or a web page. Its address never changes: it always shows the grade of the newest trace and opens the report behind it, so a reader can see what the grade is made of. Paste it once.</p>
+            <div class="card badge-kit showcase">
+                <div class="kit">
+                    <div class="badge-stage">
+                        <a href="@selfLink"><img src="@card" alt="@selfLabel" /></a>
+                        <a href="@selfLink"><img src="@selfSvg" alt="@selfLabel" /></a>
+                        <p class="muted small">ARK Repo Tracer's own badge, as a card and as a pill. Open it to read the report behind the grade.</p>
+                    </div>
+                    <div class="stack tight">
+                        <div class="snip">
+                            <p><b>README</b> <span class="muted small">Markdown. Paste it under the title.</span></p>
+                            <div class="copy"><code id="home-badge-md">@($"[![{alt}]({svg})]({href})")</code><button class="btn small" type="button" data-copy="home-badge-md">Copy</button></div>
+                        </div>
+                        <div class="snip">
+                            <p><b>Web page, as an image</b> <span class="muted small">HTML. Nothing runs on your page. This is how it is embedded here.</span></p>
+                            <div class="copy"><code id="home-badge-html">@($"<a href=\"{href}\"><img src=\"{svg}\" alt=\"{alt}\"></a>")</code><button class="btn quiet small" type="button" data-copy="home-badge-html">Copy</button></div>
+                        </div>
+                        <div class="snip">
+                            <p><b>Web page, as a script</b> <span class="muted small">One tag. It adds the image, the alt text and the link where the tag stands.</span></p>
+                            <div class="copy"><code id="home-badge-js">&lt;script async src="@js"&gt;&lt;/script&gt;</code><button class="btn quiet small" type="button" data-copy="home-badge-js">Copy</button></div>
+                        </div>
+                        <p class="muted small">Trace your repository and its report hands you the same three with its name filled in. <code>?layout=vertical</code> gives the card, and <code>?size=</code> takes <code>s</code>, <code>m</code>, <code>l</code>, <code>xl</code> or a number of pixels. A private repository's badge has a random address of its own and names nothing.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+}
+
+<section class="band@(self is not null ? " alt" : "")" id="handling">
     <div class="wrap">
         <h2>How your code is handled</h2>
         <p class="sub">A trace needs a copy of the repository for a few minutes. This is everything that happens to it.</p>
@@ -120,7 +175,7 @@
 
 @if (Model.Recent.Count > 0)
 {
-    <section class="band alt">
+    <section class="band@(self is null ? " alt" : "")">
         <div class="wrap">
             <h2>Recently traced public repositories</h2>
             <p class="sub">Private repositories never appear here.</p>

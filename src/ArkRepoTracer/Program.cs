@@ -20,6 +20,8 @@ builder.Services.Configure<GitHubOptions>(builder.Configuration.GetSection("GitH
 
 // Only an account holding ark_repo_tracer.admin may sign in at all; anyone else is refused at the callback.
 builder.Services.AddArkOidcClient(builder.Configuration, ArkAccess.Configure);
+// Tracer:SignInTrace records what each sign-in's access token carried and what the gate decided (App_Data/logs).
+if (builder.Configuration.GetValue("Tracer:SignInTrace", false)) builder.Services.AddSignInTrace();
 builder.Services.AddControllersWithViews();
 builder.Services.AddMemoryCache();
 builder.Services.AddAntiforgery(o =>
@@ -49,6 +51,8 @@ builder.Services.AddSingleton<TraceRegistry>();
 builder.Services.AddSingleton<FixPromptService>();
 builder.Services.AddSingleton<BadgeRenderer>();
 builder.Services.AddSingleton<TraceCoordinator>();
+builder.Services.AddSingleton<ArkRepoTracer.Controllers.UsageLooks>();
+builder.Services.AddTransient<PlanUsageService>();
 builder.Services.AddTransient<AccessProbeService>();
 builder.Services.AddTransient<TraceEngine>();
 builder.Services.AddHostedService<TraceWorker>();

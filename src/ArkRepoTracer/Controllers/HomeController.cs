@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace ArkRepoTracer.Controllers;
 
-public sealed record HomeViewModel(List<ReportCard> Recent, bool DeviceFlow, int RetainDays, string? Prefill);
+/// <param name="SelfBadge">What ARK Repo Tracer's own badge shows on this host, or null when this host never traced it.</param>
+/// <param name="BaseUrl">Scheme and host of the request, for the embed snippets a visitor copies to another site.</param>
+public sealed record HomeViewModel(List<ReportCard> Recent, bool DeviceFlow, int RetainDays, string? Prefill,
+    ReportCard? SelfBadge = null, string BaseUrl = "");
 
 public sealed record ErrorViewModel(int Status, string Title, string Message);
 
@@ -18,9 +21,16 @@ public sealed class HomeController : Controller
         _device = device;
     }
 
+    /// <summary>
+    /// This application's own repository. The home page shows its badge, embedded exactly as a report tells a
+    /// visitor to embed theirs, but only once this host has traced it: a badge that reads "not traced" proves nothing.
+    /// </summary>
+    public const string SelfRepoKey = "github/ir-dev/ark-repo-tracer";
+
     [HttpGet("/")]
     public IActionResult Index(string? repo) =>
-        View(new HomeViewModel(_store.RecentPublic(8), _device.Enabled, _store.RetainDays, repo is { Length: <= 2000 } ? repo : null));
+        View(new HomeViewModel(_store.RecentPublic(8), _device.Enabled, _store.RetainDays, repo is { Length: <= 2000 } ? repo : null,
+            _store.Badge(SelfRepoKey), $"{Request.Scheme}://{Request.Host}"));
 
     /// <summary>The rule book behind the AI contribution section, rendered straight from AiContributionService.</summary>
     [HttpGet("/method/ai")]

@@ -277,10 +277,11 @@ public sealed class TraceController : Controller
     // ---- GitHub device flow (only when a client id is configured) ----
 
     [HttpPost("/auth/github/device"), ValidateAntiForgeryToken, EnableRateLimiting("probe")]
-    public async Task<IActionResult> DeviceStart(CancellationToken ct)
+    public async Task<IActionResult> DeviceStart([FromForm] string? purpose, CancellationToken ct)
     {
         if (!_device.Enabled) return NotFound();
-        var start = await _device.StartAsync(ct);
+        // The plan and usage page needs a little more than a trace: the account's plan and bill as well.
+        var start = await _device.StartAsync(ct, purpose == "usage" ? GitHubDeviceFlow.UsageScope : GitHubDeviceFlow.TraceScope);
         return start is null
             ? Json(new { ok = false, message = "GitHub did not start the authorisation. Use a token instead." })
             : Json(new { ok = true, handle = start.Handle, code = start.UserCode, url = start.VerificationUri, interval = start.Interval, expires = start.ExpiresIn });

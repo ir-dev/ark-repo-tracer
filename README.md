@@ -1,18 +1,78 @@
-# ARK Repo Tracer
+<div align="center">
+
+<a href="https://ark-repo-tracer.immanuel.co/"><img src="src/ArkRepoTracer/wwwroot/brand/ARK%20Repo%20Tracer%20Logo.png" alt="ARK Repo Tracer, by ARK-RAPID" width="440"></a>
+
+<h3>Every repository has a story. Read all of it.</h3>
 
 Paste a git repository. ARK Repo Tracer reads its whole history, from the first commit to the last, and gives
 back one report: who built it, how it is holding up, what went wrong along the way, and what is hiding in it.
 
-It is an ASP.NET Core MVC application with no database server and no front-end build: reports are files, and
-the host's own record of who asked for which trace is one SQLite file beside them. It needs the .NET 10 SDK
-and `git` 2.32 or newer.
+[![ARK score](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer)
+[![Deploy](https://github.com/ir-dev/ark-repo-tracer/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/ir-dev/ark-repo-tracer/actions/workflows/deploy.yml)
+[![Live site](https://img.shields.io/website?url=https%3A%2F%2Fark-repo-tracer.immanuel.co%2Fgithub%2Fir-dev%2Fark-repo-tracer%2Fark-badge.svg&label=live&up_message=online&down_message=offline)](https://ark-repo-tracer.immanuel.co/)
+[![Last commit](https://img.shields.io/github/last-commit/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer/commits/main)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer/graphs/commit-activity)
+[![Open issues](https://img.shields.io/github/issues/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer/issues)
+[![Open pull requests](https://img.shields.io/github/issues-pr/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer/pulls)
+[![Stars](https://img.shields.io/github/stars/ir-dev/ark-repo-tracer?style=flat)](https://github.com/ir-dev/ark-repo-tracer/stargazers)
+[![Forks](https://img.shields.io/github/forks/ir-dev/ark-repo-tracer?style=flat)](https://github.com/ir-dev/ark-repo-tracer/forks)
+
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![ASP.NET Core MVC](https://img.shields.io/badge/ASP.NET_Core-MVC-512BD4?logo=dotnet&logoColor=white)](https://learn.microsoft.com/aspnet/core/mvc/overview)
+[![Top language](https://img.shields.io/github/languages/top/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer)
+[![Languages](https://img.shields.io/github/languages/count/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer)
+[![SQLite](https://img.shields.io/badge/SQLite-one_file-003B57?logo=sqlite&logoColor=white)](#what-the-host-records)
+[![git 2.32 or newer](https://img.shields.io/badge/git-%E2%89%A5_2.32-F05032?logo=git&logoColor=white)](https://git-scm.com/downloads)
+[![Front-end build: none](https://img.shields.io/badge/front--end_build-none-2a5d66)](#layout)
+[![Ark.Rapid.Database](https://img.shields.io/nuget/v/Ark.Rapid.Database?label=Ark.Rapid.Database&logo=nuget)](https://www.nuget.org/packages/Ark.Rapid.Database)
+[![Ark.oAuth.Client](https://img.shields.io/nuget/v/Ark.oAuth.Client?label=Ark.oAuth.Client&logo=nuget)](https://www.nuget.org/packages/Ark.oAuth.Client)
+[![Repo size](https://img.shields.io/github/repo-size/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer)
+[![Code size](https://img.shields.io/github/languages/code-size/ir-dev/ark-repo-tracer)](https://github.com/ir-dev/ark-repo-tracer)
+
+[![Clone: deleted after every trace](https://img.shields.io/badge/clone-deleted_after_every_trace-377d5e)](#how-a-repository-is-handled)
+[![Tokens: memory only](https://img.shields.io/badge/tokens-memory_only-35648c)](#how-a-repository-is-handled)
+[![Secrets: never stored](https://img.shields.io/badge/secrets-never_stored-a2631a)](#how-a-repository-is-handled)
+[![AI contribution: declared, never guessed](https://img.shields.io/badge/AI_contribution-declared%2C_never_guessed-7d4f78)](#how-ai-contribution-is-decided)
+
+**[Trace a repository](https://ark-repo-tracer.immanuel.co/)** ·
+**[See a live report](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer)** ·
+[What the report covers](#what-the-report-covers) ·
+[The badge](#the-badge) ·
+[Run it yourself](#run-it-yourself) ·
+[Configuration](#configuration)
+
+</div>
+
+## At a glance
+
+<a href="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer"><img align="right" src="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?layout=vertical&amp;size=l" alt="ARK score of this repository" width="185"></a>
+
+- **One page, from the whole history.** An ARK score from A+ to F over seven dimensions, the people and the
+  bus factor, hotspots, failures, secrets in any commit ever made, AI contribution, and the fixes worth
+  making, each one written as a prompt for an AI coding agent.
+- **Paste anything.** A browser link, a clone URL, `owner/repo`, a `git clone …` line, on GitHub, GitLab,
+  Bitbucket, Azure DevOps, a gist or a forge of your own.
+- **Private repositories too.** Lend a read-only token or approve a one-time code on GitHub. It is held in
+  memory for one clone and then discarded.
+- **Nothing kept but the report.** The clone is deleted before the report is stored, and every report carries
+  a ledger that shows when.
+- **A badge that stays true.** One address per repository, always the newest grade, linked to the report
+  behind it. The card on the right is this repository's own: ARK Repo Tracer traces itself.
+
+## Run it yourself
 
 ```bash
+git clone https://github.com/ir-dev/ark-repo-tracer.git
+cd ark-repo-tracer
 dotnet run --project src/ArkRepoTracer
 ```
 
 Open the address it prints, paste `owner/repo`, and wait a few seconds. A repository with 5,600 commits and
 840 contributors takes under ten seconds on a laptop.
+
+It is an ASP.NET Core MVC application with no database server and no front-end build: reports are files, and
+the host's own record of who asked for which trace is one SQLite file beside them. It needs the .NET 10 SDK
+and `git` 2.32 or newer.
 
 To debug it, open the folder in VS Code with the C# extension and press F5 (the `.vscode` folder has the launch
 configuration), or open `ArkRepoTracer.sln` in Visual Studio or Rider and start the `ArkRepoTracer` project.
@@ -52,6 +112,38 @@ configuration), or open `ArkRepoTracer.sln` in Visual Studio or Rider and start 
 A report can be printed or saved as PDF, and exported as Markdown or JSON. The fix plan downloads as Markdown
 too: all of it, one area (`?category=security`), or one recommendation. The browser that started a trace can
 delete its report from the report's own page.
+
+## Plan and usage
+
+`/usage` answers a different question from a trace: where does a repository's owner stand on its GitHub plan
+this month? Paste a GitHub repository and the page shows the plan the account is on, everything that plan
+includes, and how much of it is used. Each allowance gets a meter with a mark for how much of the month has
+passed, so running ahead shows before anything is billed, together with the day it would run out at that pace.
+
+| Part | What is in it | What it needs |
+|---|---|---|
+| **This month, against the plan** | Actions compute (GitHub states the allowance in dollars: $12 on Free, $18 on Pro and Team, $300 on Enterprise Cloud), Actions and Packages storage, Packages data transfer, Git LFS storage and bandwidth, Codespaces (personal accounts), seats (organizations). | **Plan: Read-only** for a personal account; **Administration: Read-only** for an organization, held by an owner or billing manager. |
+| **This repository** | Its size against GitHub's advice, the Actions cache against its limit, artifacts, its share of the month's minutes, and its runs day by day. | Nothing for a public repository. **Actions: Read-only** for a private one. |
+| **The plan, and the others** | What every plan for that kind of account includes, side by side, with this month's use beside it. | Nothing. |
+| **Limits on every plan** | File and repository size, job and workflow time, matrix size. | Nothing. |
+| **Everything GitHub counted** | The month's usage report per product and SKU: value, covered and billed. | The same as the first row. |
+
+- **Access is lent for one look**, the same way as for a trace. Lend a fine-grained token (the page lists what to
+  tick for a person's repository and for an organization's), or approve once on GitHub. The approval asks for
+  `repo user read:org`, because classic scopes come no smaller. Either is wiped when the look ends.
+- **Every number says where it came from**: live from GitHub, or the allowance as GitHub publishes it. The
+  published allowances live in one file, `src/ArkRepoTracer/Services/GitHubPlans.cs`, with the day they were
+  checked and their sources. Update that file when GitHub changes them.
+- **A refusal says what to grant.** The page lists every question with GitHub's answer. For a fine-grained token,
+  GitHub's `X-Accepted-GitHub-Permissions` header names the permission that was missing.
+- **Nothing is written down.** A look is kept in memory for 15 minutes, for the browser that asked (a cookie of
+  its own holds the key), and is not part of the host's record. A look makes about eight API calls through the
+  same gate as everything else (one a second), so it takes around ten seconds.
+- **Billing figures come from GitHub's current billing platform** (`/settings/billing/usage`). The older
+  per-product endpoints are retired. GitHub counts free public-repository minutes in the same "covered" total as
+  the included allowance, so Actions compute can read past its allowance with nothing billed. The meter says so
+  when it happens.
+- GitHub.com only, for now.
 
 ## Where a report lives
 
@@ -100,6 +192,21 @@ three snippets below ready to copy with the host and the repository filled in.
 | A web page, as an image | `<a href="https://HOST/github/OWNER/REPO"><img src="https://HOST/github/OWNER/REPO/ark-badge.svg" alt="ARK score"></a>` |
 | A web page, as a script | `<script async src="https://HOST/github/OWNER/REPO/ark-badge.js"></script>` |
 
+These are this repository's own, as [its report](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer)
+gives them. The README form is the first badge at the top of this page, and the image form is how the
+application's home page shows it.
+
+```
+<!-- README -->
+[![ARK score](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer)
+
+<!-- A web page, as an image -->
+<a href="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer"><img src="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg" alt="ARK score"></a>
+
+<!-- A web page, as a script -->
+<script async src="https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.js"></script>
+```
+
 The image is plain HTML and runs nothing on the page. The script is one tag: it puts the image where the tag
 stands, at its size, with its alt text and the link. A page with a Content-Security-Policy has to allow the
 host under `img-src` for the image, and under `script-src` as well for the script.
@@ -113,6 +220,21 @@ Layout and size are chosen in the address, on the `.svg` and on the `.js`:
 
 `…/ark-badge.svg?layout=vertical&size=200` is a card 200 pixels wide; `…/ark-badge.svg?size=28` is a pill 28
 pixels high. A value that is not understood gives the default, so a mistyped address still shows a badge.
+
+Every layout and size, drawn live for this repository:
+
+| `size` | Horizontal (the default) |
+|---|---|
+| `s` | [![ARK score, small](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?size=s)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) |
+| `m` (the default) | [![ARK score](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) |
+| `l` | [![ARK score, large](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?size=l)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) |
+| `xl` | [![ARK score, extra large](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?size=xl)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) |
+
+And with `layout=vertical`:
+
+| `size=s` | `size=m` (the default) | `size=l` | `size=xl` |
+|:---:|:---:|:---:|:---:|
+| [![ARK score card, small](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?layout=vertical&size=s)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) | [![ARK score card](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?layout=vertical)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) | [![ARK score card, large](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?layout=vertical&size=l)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) | [![ARK score card, extra large](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?layout=vertical&size=xl)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer) |
 
 A badge always has its evidence. Reports older than `Tracer:RetainReportsDays` are removed, except the
 newest report of each repository: that is the one the badge was made from, and it stays until a newer trace
@@ -362,11 +484,12 @@ under your GitHub account or organisation, tick **Enable Device Flow**, and set 
 ```
 src/ArkRepoTracer/
   Controllers/   home, trace (resolve, start, progress, device flow), report (everything under a repository's
-                 folder: the page, JSON, Markdown, fix plan, badge image and script)
+                 folder: the page, JSON, Markdown, fix plan, badge image and script), usage (plan and usage)
   Services/      input parser, access probe, git runner, the host gate (pacing, rate limits, debounce), trace
                  queue and engine, report addresses and store, the host's record of repositories and trace
                  requests (SQLite), charts, AI contribution (the rule book), recommendations, fix-it prompts,
-                 the badge
+                 the badge, GitHub's plans (the published allowances), plan and usage (the questions and the
+                 reading of their answers)
   Analysis/      history reader, diff scanner, HEAD snapshot, secret rules, report builder and scoring
   Models/        the repository reference and the report
   Views/         Razor pages; charts are inline SVG drawn on the server
@@ -386,7 +509,26 @@ people and mentions that must not), the recommendations and their prompts, the b
 addresses and the store behind them (the folder layout, the newest report kept as the evidence for the badge, who may delete), the
 host's record (one key per repository and a separate one for its badge, public or private, each request with
 its address and browser, and that text sent by a browser stays text), the
-host gate and the API client against a scripted host (pacing, rate limits, conditional requests, debounce), a
+host gate and the API client against a scripted host (pacing, rate limits, conditional requests, debounce), plan
+and usage against a scripted GitHub (what is asked with and without access, that a private repository seen
+through this host's own token is never shown, what a refusal says to grant, the bill added up, the pace of the
+month, and that the token is kept nowhere), a
 whole trace from clone to stored report with the clone checked gone, and the whole pipeline over small
 repositories that the tests build themselves (so `git` must be on the PATH). Credential-shaped test values are
 put together at run time; no token-shaped literal is written anywhere in this repository.
+
+---
+
+<div align="center">
+
+<a href="https://ark-repo-tracer.immanuel.co/"><img src="src/ArkRepoTracer/wwwroot/brand/ARK-RAPID%20Repository%20Quality%20Check.png" alt="ARK-RAPID Repo Tracer" width="260"></a>
+
+[![ARK score](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer/ark-badge.svg?size=l)](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer)
+
+**ARK Repo Tracer**, by ARK-RAPID ·
+[Trace a repository](https://ark-repo-tracer.immanuel.co/) ·
+[This repository's report](https://ark-repo-tracer.immanuel.co/github/ir-dev/ark-repo-tracer)
+
+<sub>Scores are a reading of the history, not a verdict on the people in it.</sub>
+
+</div>

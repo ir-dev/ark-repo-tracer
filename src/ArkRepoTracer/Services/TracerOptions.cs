@@ -48,6 +48,12 @@ public sealed class TracerOptions
 
     /// <summary>List recent reports of public repositories on the home page. Off by default: a report link is otherwise known only to whoever ran the trace.</summary>
     public bool ListPublicReports { get; set; }
+
+    /// <summary>
+    /// Record each step of a sign-in (what the access token carried, what the sign-in gate decided) to the log and to
+    /// <c>{DataPath}/logs/signin-trace-*.log</c>. For finding out why a sign-in is refused; no token is ever recorded.
+    /// </summary>
+    public bool SignInTrace { get; set; }
 }
 
 /// <summary>The "GitHub" configuration section.</summary>
