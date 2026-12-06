@@ -112,6 +112,11 @@ public sealed class UsageController : Controller
                         org = outcome.OwnerIsOrg,
                         refused = outcome.TokenRefused,
                         repo = repo.DisplayName,
+                        links = new
+                        {
+                            user = PlanUsageService.TokenFormUrl(false, outcome.Owner, DateTimeOffset.UtcNow),
+                            org = PlanUsageService.TokenFormUrl(true, outcome.Owner, DateTimeOffset.UtcNow),
+                        },
                     });
                 default:
                     return Json(new { status = "blocked", message = outcome.Message });
@@ -123,8 +128,10 @@ public sealed class UsageController : Controller
         }
     }
 
+    /// <param name="plan">The plan the visitor says the account is on (free, pro, free-org, team, enterprise), used
+    /// only when GitHub did not name one, so that limits can be shown without access.</param>
     [HttpGet("/usage/{id}")]
-    public IActionResult Show(string id)
+    public IActionResult Show(string id, string? plan)
     {
         Response.Headers.CacheControl = "no-store";
         if (_looks.Get(id, LookCookie.Read(Request)) is not { } look)
@@ -132,6 +139,6 @@ public sealed class UsageController : Controller
             Response.StatusCode = StatusCodes.Status404NotFound;
             return View("Gone");
         }
-        return View(new UsageShowModel(new UsageReading(look), _device.Enabled));
+        return View(new UsageShowModel(new UsageReading(look, GitHubPlans.FromKey(plan, look.Facts.OwnerIsOrg)), _device.Enabled));
     }
 }

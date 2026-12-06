@@ -122,7 +122,7 @@ passed, so running ahead shows before anything is billed, together with the day 
 
 | Part | What is in it | What it needs |
 |---|---|---|
-| **This month, against the plan** | Actions compute (GitHub states the allowance in dollars: $12 on Free, $18 on Pro and Team, $300 on Enterprise Cloud), Actions and Packages storage, Packages data transfer, Git LFS storage and bandwidth, Codespaces (personal accounts), seats (organizations). | **Plan: Read-only** for a personal account; **Administration: Read-only** for an organization, held by an owner or billing manager. |
+| **This month, against the plan** | Actions compute (GitHub states the allowance in dollars: $12 on Free, $18 on Pro and Team, $300 on Enterprise Cloud), Actions and Packages storage, Packages data transfer, Git LFS storage and bandwidth, Codespaces (personal accounts), seats (organizations). | **Account permissions → Plan: Read-only** for a personal account. For an organization, **Organization permissions → Plan: Read-only** for its plan and **Administration: Read-only** for its bill, held by an owner or billing manager. |
 | **This repository** | Its size against GitHub's advice, the Actions cache against its limit, artifacts, its share of the month's minutes, and its runs day by day. | Nothing for a public repository. **Actions: Read-only** for a private one. |
 | **The plan, and the others** | What every plan for that kind of account includes, side by side, with this month's use beside it. | Nothing. |
 | **Limits on every plan** | File and repository size, job and workflow time, matrix size. | Nothing. |
@@ -131,6 +131,14 @@ passed, so running ahead shows before anything is billed, together with the day 
 - **Access is lent for one look**, the same way as for a trace. Lend a fine-grained token (the page lists what to
   tick for a person's repository and for an organization's), or approve once on GitHub. The approval asks for
   `repo user read:org`, because classic scopes come no smaller. Either is wiped when the look ends.
+- **The token form comes filled in.** Each checklist links to GitHub's token form with its permissions, expiry and
+  name already set, through GitHub's own pre-fill parameters; only the repository is left to pick. GitHub lists
+  *Plan* under Account permissions only while the resource owner is the visitor's own account, so the personal
+  link names no resource owner and GitHub takes that account. An organization's link names the organization.
+- **Without the plan, the visitor can pick it.** With no access, or a token that cannot read the plan, the page
+  offers the plans that kind of account can be on (`/usage/{id}?plan=free`). The pick gives every meter its
+  limit and highlights the plan in the comparison, always labelled as the visitor's pick. A plan GitHub named
+  always wins over a pick. So someone on GitHub Free sees what Free includes without lending anything.
 - **Every number says where it came from**: live from GitHub, or the allowance as GitHub publishes it. The
   published allowances live in one file, `src/ArkRepoTracer/Services/GitHubPlans.cs`, with the day they were
   checked and their sources. Update that file when GitHub changes them.

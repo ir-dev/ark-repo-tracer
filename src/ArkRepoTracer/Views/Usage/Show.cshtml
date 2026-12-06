@@ -28,7 +28,7 @@
             <span class="chip">GitHub</span>
             <span class="chip @(f.Private ? "plum" : "")">@f.Visibility</span>
             <span class="chip">@(f.OwnerIsOrg ? "Organization" : "Personal account") @@@f.Owner</span>
-            <span class="chip @(r.Plan is null ? "warn" : "good")">@r.PlanName</span>
+            <span class="chip @(r.Picked is not null ? "fair" : r.Plan is null ? "warn" : "good")">@r.PlanName</span>
             <span class="chip @(s.Lent ? "fair" : "")">@(s.Lent ? (s.Access == "device" ? "with your approval on GitHub" : "with the token you lent") : "without access")</span>
             @if (f.Archived) { <span class="chip warn">archived</span> }
             @if (f.Fork) { <span class="chip">fork</span> }
@@ -51,7 +51,7 @@
             <p class="verdict">@r.Verdict</p>
         </div>
         <div class="kpis four" style="margin-top:18px">
-            <div class="kpi"><b>@(r.Plan?.Name.Replace("GitHub ", "") ?? (s.Plan?.RawName ?? "—"))</b><span>Plan</span>@if (r.Plan is { } kp) {<em>@UsageReading.Money(kp.IncludedComputeUsd) of Actions compute a month</em>}</div>
+            <div class="kpi"><b>@(r.Plan?.Name.Replace("GitHub ", "") ?? (s.Plan?.RawName ?? "—"))</b><span>Plan@(r.Picked is null ? "" : " (your pick)")</span>@if (r.Plan is { } kp) {<em>@UsageReading.Money(kp.IncludedComputeUsd) of Actions compute a month</em>}</div>
             <div class="kpi @(r.BilledSoFar > 0 ? "bad" : billing is null ? "" : "good")"><b>@(billing is null ? "—" : UsageReading.Money(r.BilledSoFar))</b><span>Billed so far this month</span>@if (billing is null) {<em>needs access</em>} else if (billing.Lines.Count > 0) {<em><a href="#bill">What it is for</a></em>}</div>
             <div class="kpi"><b>@r.DaysLeft</b><span>Days until the allowances start again</span></div>
             <div class="kpi"><b>@(s.Runs is { } kr ? Fmt.N(kr.Total) : "—")</b><span>Workflow runs here this month</span></div>
@@ -61,6 +61,32 @@
             <span><span class="eg mark" aria-hidden="true"><s></s></span>Dark mark: how much of the month has passed. A bar past it is running ahead.</span>
         </div>
     </div>
+
+    @* When GitHub did not name the plan (no access, or a token that cannot read it), the visitor may say which it is,
+       so that every allowance and limit still shows. What GitHub says always wins over a pick. *@
+    @if (r.CanPick)
+    {
+        <div class="note plain plan-pick" id="pick">
+            @UsageIcons.None
+            <div>
+                @if (r.Picked is { } picked)
+                {
+                    <p><b>Measured against @picked.Name, the plan you picked.</b> GitHub did not say which plan @("@" + f.Owner) is on, so check it on GitHub's billing page. Lend access with Plan: Read-only to have it read instead.</p>
+                }
+                else
+                {
+                    <p><b>GitHub did not say which plan @("@" + f.Owner) is on.</b> Pick it to see what it includes and how this repository measures against it. GitHub's billing settings show which one it is.</p>
+                }
+                <p class="actions" style="margin-top:10px">
+                    @foreach (var p in plans)
+                    {
+                        <a class="btn small @(p == r.Picked ? "" : "quiet")" href="?plan=@p.Key#pick" aria-current="@(p == r.Picked ? "true" : null)">@p.Name.Replace("GitHub ", "")</a>
+                    }
+                    @if (r.Picked is not null) { <a class="btn small quiet" href="@(Url.Action("Show", "Usage", new { id = s.Id }))#pick">Clear</a> }
+                </p>
+            </div>
+        </div>
+    }
 
     @* Without access the panel below is already open and says it all. With access, a refusal is told here and the panel waits. *@
     @if (lentButRefused)
@@ -187,8 +213,9 @@
         <header>
             <h2>The plan, and the others</h2>
             <p>What each plan for @(f.OwnerIsOrg ? "organizations" : "personal accounts") includes every month, as GitHub publishes it (checked @GitHubPlans.Checked.ToString("d MMM yyyy", inv)).
-                @(r.Plan is not null ? "The account's plan is highlighted." : s.Plan is { } raw ? $"GitHub names the plan \"{raw.RawName}\", which this table does not know, so none is highlighted." : "The plan was not visible, so none is highlighted.")
-                Public repositories run Actions free on standard runners, whatever the plan.</p>
+                @(r.Picked is not null ? "The plan you picked is highlighted." : r.Plan is not null ? "The account's plan is highlighted." : s.Plan is { } raw ? $"GitHub names the plan \"{raw.RawName}\", which this table does not know, so none is highlighted." : "The plan was not visible, so none is highlighted: pick it above.")
+                Public repositories run Actions free on standard runners, whatever the plan.
+                An account with no payment method on file is stopped, not billed, once it has used the Actions compute its plan includes.</p>
         </header>
         <div class="card flat">
             <div class="table-wrap">
@@ -198,7 +225,7 @@
                             <th>Included</th>
                             @foreach (var p in plans)
                             {
-                                <th class="@(p == r.Plan ? "yours" : "")">@p.Name.Replace("GitHub ", "")@(p == r.Plan ? " · yours" : "")</th>
+                                <th class="@(p == r.Plan ? "yours" : "")">@p.Name.Replace("GitHub ", "")@(p == r.Plan ? (r.Picked is null ? " · yours" : " · your pick") : "")</th>
                             }
                             @if (billing is not null) { <th class="used">Used this month</th> }
                         </tr>

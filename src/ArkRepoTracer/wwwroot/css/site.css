@@ -432,6 +432,8 @@ h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; text-transform: upperca
 .card-icon svg { width: 22px; height: 22px; }
 .handoff { margin-top: 14px; }
 .handoff .note > div { min-width: 0; flex: 1; }
+.plan-pick > div { min-width: 0; flex: 1; }
+.plan-pick .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .handoff .copy { margin-top: 10px; align-items: center; flex-wrap: wrap; }
 .handoff .copy code { background: var(--card); min-width: 0; }
 .handoff .where { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }

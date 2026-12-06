@@ -2,6 +2,7 @@
 @{
     var org = Model.OwnerIsOrg switch { true => "true", false => "false", _ => null };
     var ownerAt = Model.Owner is { Length: > 0 } o ? "@" + o : "";
+    var now = DateTimeOffset.UtcNow;
 }
 <div class="card tone warn access usage-access" id="usage-access" data-org="@org" hidden="@(!Model.Open)">
     <h2 id="usage-access-title">@Model.Title</h2>
@@ -12,7 +13,8 @@
         <ul>
             <li><b>Actions: Read-only</b> <span>the Actions cache, artifacts and workflow runs, for a private repository</span></li>
             <li data-for="user"><b>Plan: Read-only</b> <span>a personal account's plan, and this month's usage and bill</span></li>
-            <li data-for="org"><b>Administration: Read-only</b> <span>an organization's plan, seats, and this month's usage and bill</span></li>
+            <li data-for="org"><b>Plan: Read-only</b> <span>an organization's plan and seats</span></li>
+            <li data-for="org"><b>Administration: Read-only</b> <span>an organization's usage and bill this month</span></li>
         </ul>
     </div>
 
@@ -32,12 +34,13 @@
         </div>
     }
 
-    <p><b>A fine-grained personal access token</b> <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" class="small">Create one on GitHub</a></p>
+    <p><b>A fine-grained personal access token</b></p>
 
     <div class="grant-for" data-for="user">
         <h4>For a repository of a personal account</h4>
+        <p class="small"><a data-token-link="user" href="@PlanUsageService.TokenFormUrl(false, Model.Owner, now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with these filled in</a>. Only the repository is left to pick.</p>
         <ol>
-            <li><b>Resource owner:</b> the account itself <span data-fill="owner">@ownerAt</span>. GitHub shows a plan and a bill only to its own account.</li>
+            <li><b>Resource owner:</b> your own account <span data-fill="owner">@ownerAt</span>. GitHub shows a plan and a bill only to its own account. <small>Plan is listed under Account permissions only while the resource owner is your own account. If it is missing from the list, the resource owner is set to an organization.</small></li>
             <li><b>Repository access:</b> Only select repositories, and pick <span data-fill="repo">@(Model.Repo ?? "this repository")</span>.</li>
             <li><b>Repository permissions → Actions:</b> Read-only. <small>Metadata: Read-only is added by GitHub on its own.</small></li>
             <li><b>Account permissions → Plan:</b> Read-only.</li>
@@ -46,11 +49,13 @@
     </div>
     <div class="grant-for" data-for="org">
         <h4>For a repository of an organization</h4>
+        <p class="small"><a data-token-link="org" href="@PlanUsageService.TokenFormUrl(true, Model.Owner, now)" target="_blank" rel="noopener noreferrer">Open GitHub's form with these filled in</a>. Only the repository is left to pick.</p>
         <ol>
-            <li><b>Resource owner:</b> the organization <span data-fill="owner">@ownerAt</span>. It may have to approve the token before it works.</li>
+            <li><b>Resource owner:</b> the organization <span data-fill="owner">@ownerAt</span>. It may have to approve the token before it works. <small>Organization permissions are listed only while the resource owner is the organization.</small></li>
             <li><b>Repository access:</b> Only select repositories, and pick <span data-fill="repo">@(Model.Repo ?? "this repository")</span>.</li>
             <li><b>Repository permissions → Actions:</b> Read-only.</li>
-            <li><b>Organization permissions → Administration:</b> Read-only. <small>GitHub shows an organization's plan and bill only to its owners and billing managers, so the token has to be theirs.</small></li>
+            <li><b>Organization permissions → Plan:</b> Read-only. <small>For the plan and its seats.</small></li>
+            <li><b>Organization permissions → Administration:</b> Read-only. <small>For this month's usage and bill. GitHub shows an organization's plan and bill only to its owners and billing managers, so the token has to be theirs.</small></li>
             <li><b>Expiration:</b> 7 days or less. Revoke it when you are done.</li>
         </ol>
     </div>

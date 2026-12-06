@@ -108,10 +108,43 @@ public sealed class PlanUsageService
         repo.Provider == RepoProvider.GitHub && repo.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
         (repo.NumericId is not null || repo.Path.Count(c => c == '/') == 1);
 
-    // What to grant, in the words GitHub's fine-grained token page uses.
+    // What to grant, in the words GitHub's fine-grained token page uses. "Plan" is offered twice: under Account
+    // permissions, listed only while the token's resource owner is the visitor's own account, and under Organization
+    // permissions, listed only while it is an organization.
     public const string NeedsActions = "Repository permissions → Actions: Read-only";
     public const string NeedsPlan = "Account permissions → Plan: Read-only";
+    public const string NeedsOrgPlan = "Organization permissions → Plan: Read-only";
     public const string NeedsOrgAdmin = "Organization permissions → Administration: Read-only";
+
+    /// <summary>
+    /// GitHub's form for a fine-grained token, with the grants this page needs already filled in. GitHub cannot pick
+    /// the repository through the link, so "Only select repositories" stays for the visitor to do.
+    /// </summary>
+    /// <remarks>
+    /// The parameters are GitHub's own:
+    /// https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#pre-filling-fine-grained-personal-access-token-details-using-url-parameters
+    /// A personal account's link names no resource owner: GitHub then takes the visitor's own account, the only owner
+    /// under which it lists Plan. The name carries the minute, because GitHub refuses a name a token already has, and a
+    /// visitor who was refused comes back for a second token.
+    /// </remarks>
+    public static string TokenFormUrl(bool organization, string? owner, DateTimeOffset now)
+    {
+        var query = new List<string>
+        {
+            "name=" + Uri.EscapeDataString($"ARK plan and usage {now.UtcDateTime:yyyy-MM-dd HH:mm}"),
+            "description=" + Uri.EscapeDataString("Read-only, for one look at plan and usage in ARK Repo Tracer. Revoke it when you are done."),
+            "expires_in=7",
+            "actions=read",
+        };
+        if (organization)
+        {
+            if (owner is { Length: > 0 }) query.Add("target_name=" + Uri.EscapeDataString(owner));
+            query.Add("organization_plan=read");
+            query.Add("organization_administration=read");
+        }
+        else query.Add("plan=read");
+        return "https://github.com/settings/personal-access-tokens/new?" + string.Join('&', query);
+    }
 
     /// <param name="access">How the credential came: none, token or device. Recorded on the snapshot.</param>
     public async Task<UsageOutcome> LookAsync(RepoRef repo, RepoCredential? credential, string access, CancellationToken ct)
@@ -182,13 +215,15 @@ public sealed class PlanUsageService
 
         owner = facts.Owner;
         var isOrgOwner = facts.OwnerIsOrg;
-        var accountNeeds = isOrgOwner ? NeedsOrgAdmin : NeedsPlan;
+        // A person's plan and bill come with one grant; an organization's plan and bill with one grant each.
+        var planNeeds = isOrgOwner ? NeedsOrgPlan : NeedsPlan;
+        var billNeeds = isOrgOwner ? NeedsOrgAdmin : NeedsPlan;
 
         // ---- 2. The plan ----
         PlanFacts? plan = null;
         string? login = null;
         if (credential is null)
-            asks.Add(new Ask("plan", "The plan", AskState.Locked, accountNeeds));
+            asks.Add(new Ask("plan", "The plan", AskState.Locked, planNeeds));
         else if (isOrgOwner)
         {
             using var org = await Call($"/orgs/{owner}");
@@ -198,9 +233,10 @@ public sealed class PlanUsageService
                 asks.Add(new Ask("plan", "The plan", AskState.Got));
             }
             else if (org.Ok)
-                asks.Add(new Ask("plan", "The plan", AskState.Refused, $"Be an owner of {owner}", $"GitHub shows an organization's plan only to its owners."));
+                asks.Add(new Ask("plan", "The plan", AskState.Refused, NeedsOrgPlan,
+                    $"GitHub named {owner} but not its plan. It shows an organization's plan only to its owners, and only to a token with this permission."));
             else
-                asks.Add(Refusal("plan", "The plan", org, accountNeeds));
+                asks.Add(Refusal("plan", "The plan", org, planNeeds));
         }
         else
         {
@@ -216,7 +252,8 @@ public sealed class PlanUsageService
                     asks.Add(new Ask("plan", "The plan", AskState.Got));
                 }
                 else
-                    asks.Add(new Ask("plan", "The plan", AskState.Refused, NeedsPlan, "GitHub named the account but not its plan: the token cannot read it."));
+                    asks.Add(new Ask("plan", "The plan", AskState.Refused, NeedsPlan,
+                        "GitHub named the account but not its plan: the token cannot read it. GitHub lists Plan under Account permissions only while the token's resource owner is your own account."));
             }
             else
                 asks.Add(Refusal("plan", "The plan", me, NeedsPlan));
@@ -226,7 +263,7 @@ public sealed class PlanUsageService
         var now = _gate.Now.ToUniversalTime();
         BillingFacts? billing = null;
         if (credential is null)
-            asks.Add(new Ask("billing", "This month's usage and bill", AskState.Locked, accountNeeds));
+            asks.Add(new Ask("billing", "This month's usage and bill", AskState.Locked, billNeeds));
         else if (!isOrgOwner && login is not null && !login.Equals(owner, StringComparison.OrdinalIgnoreCase))
             asks.Add(new Ask("billing", "This month's usage and bill", AskState.NotOffered, Note: $"GitHub shows an account's bill only to the account itself, and the token belongs to @{login}."));
         else
@@ -239,7 +276,7 @@ public sealed class PlanUsageService
                 asks.Add(new Ask("billing", "This month's usage and bill", AskState.Got));
             }
             else
-                asks.Add(Refusal("billing", "This month's usage and bill", bill, accountNeeds,
+                asks.Add(Refusal("billing", "This month's usage and bill", bill, billNeeds,
                     notFound: "GitHub answers \"not found\" both when the token lacks the permission and when the account is not on GitHub's current billing platform." +
                               (isOrgOwner ? $" Only owners and billing managers of {owner} can read it." : "")));
         }

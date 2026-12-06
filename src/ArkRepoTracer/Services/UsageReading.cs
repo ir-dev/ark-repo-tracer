@@ -42,9 +42,17 @@ public sealed class UsageReading
     public double MonthGone { get; }
     public int DaysLeft { get; }
 
-    public GitHubPlans.Plan? Plan => Snapshot.Plan?.Plan;
+    /// <summary>The plan to measure against: the one GitHub named, or else the one the visitor picked.</summary>
+    public GitHubPlans.Plan? Plan => Snapshot.Plan?.Plan ?? Picked;
+    /// <summary>
+    /// The plan the visitor said the account is on, when GitHub did not say: without access, or with a token that
+    /// cannot read the plan. Null whenever GitHub named a plan this page knows: what GitHub says wins.
+    /// </summary>
+    public GitHubPlans.Plan? Picked { get; }
+    /// <summary>Whether the visitor can pick the plan: GitHub did not name one this page knows.</summary>
+    public bool CanPick => Snapshot.Plan?.Plan is null;
     public bool IsOrg => Snapshot.Facts.OwnerIsOrg;
-    public string PlanName => Plan?.Name ?? (Snapshot.Plan is { } p ? $"GitHub plan \"{p.RawName}\"" : "Plan not visible");
+    public string PlanName => Snapshot.Plan?.Plan?.Name ?? (Picked is { } k ? $"{k.Name} (your pick)" : Snapshot.Plan is { } p ? $"GitHub plan \"{p.RawName}\"" : "Plan not visible");
 
     /// <summary>The account as a whole, this month.</summary>
     public IReadOnlyList<Gauge> Account { get; }
@@ -58,9 +66,12 @@ public sealed class UsageReading
     public decimal BilledSoFar { get; }
     public IReadOnlyList<Ask> Locked { get; }
 
-    public UsageReading(UsageSnapshot snapshot)
+    /// <param name="picked">The plan the visitor picked. Ignored when GitHub named the plan, or when it is not a plan an
+    /// account of this kind can be on.</param>
+    public UsageReading(UsageSnapshot snapshot, GitHubPlans.Plan? picked = null)
     {
         Snapshot = snapshot;
+        Picked = CanPick && picked is not null && picked.ForOrganizations == snapshot.Facts.OwnerIsOrg ? picked : null;
         var at = snapshot.At.ToUniversalTime();
         MonthStart = new DateTimeOffset(at.Year, at.Month, 1, 0, 0, 0, TimeSpan.Zero);
         MonthEnd = MonthStart.AddMonths(1);
@@ -315,14 +326,16 @@ public sealed class UsageReading
             var flagged = bad.Concat(warn).ToList();
             var named = string.Join("; ", flagged.Take(3).Select(g => $"{g.Title} ({char.ToLowerInvariant(g.Status[0])}{g.Status[1..]})")) +
                         (flagged.Count > 3 ? $"; and {flagged.Count - 3} more below" : "");
-            const string lend = "Lend read access to see the plan and this month's usage against it.";
+            var lend = Picked is { } k
+                ? $"Lend read access to see this month's usage against what {k.Name} includes."
+                : "Lend read access to see the plan and this month's usage against it.";
             if (Snapshot.Billing is null && Snapshot.Plan is null)
                 return flagged.Count == 0
                     ? $"The repository itself is in good shape. {lend}"
                     : $"{Things(flagged.Count)} in the repository itself: {named}. {lend}";
             if (flagged.Count == 0)
                 return Plan is { } p
-                    ? $"Everything is inside {p.Name}'s included usage, with {Fmt.Count(DaysLeft, "day")} of the month to go."
+                    ? $"Everything is inside {p.Name}'s included usage{(Picked is null ? "" : " (the plan you picked)")}, with {Fmt.Count(DaysLeft, "day")} of the month to go."
                     : $"Nothing is close to a limit, with {Fmt.Count(DaysLeft, "day")} of the month to go.";
             return $"{Things(flagged.Count)}: {named}.";
         }

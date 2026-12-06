@@ -50,6 +50,10 @@ public static class GitHubPlans
     /// <summary>The plans an account of this kind can be on, smallest first.</summary>
     public static IReadOnlyList<Plan> For(bool organization) => organization ? [FreeOrg, Team, Enterprise] : [Free, Pro];
 
+    /// <summary>A plan by its <see cref="Plan.Key"/>, among those an account of this kind can be on. Null for any other key.</summary>
+    public static Plan? FromKey(string? key, bool organization) =>
+        For(organization).FirstOrDefault(p => p.Key.Equals(key?.Trim(), StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// The plan GitHub names in <c>plan.name</c> of <c>GET /user</c> or <c>GET /orgs/{org}</c>. Null for a name this
     /// table does not know, which the page then shows as GitHub wrote it, without figures.

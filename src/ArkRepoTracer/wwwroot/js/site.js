@@ -243,6 +243,11 @@
         else uaccess.removeAttribute("data-org");
         uaccess.querySelectorAll('[data-fill="owner"]').forEach(function (n) { n.textContent = r.owner ? "@" + r.owner : ""; });
         uaccess.querySelectorAll('[data-fill="repo"]').forEach(function (n) { n.textContent = r.repo || "this repository"; });
+        // GitHub's token form, filled in for this owner (the server writes the links, so the grants live in one place).
+        if (r.links) uaccess.querySelectorAll("[data-token-link]").forEach(function (a) {
+          var link = r.links[a.getAttribute("data-token-link")];
+          if (link) a.href = link;
+        });
         $("usage-access-title").textContent = r.refused ? "That access was not enough" : "Lend read access for one look";
         $("usage-access-msg").textContent = r.message || "";
       }

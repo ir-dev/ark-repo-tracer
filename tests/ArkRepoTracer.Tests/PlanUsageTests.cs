@@ -112,6 +112,16 @@ public class PlanUsageTests
         Assert.Equal(50000, GitHubPlans.Enterprise.LinuxMinutes);
     }
 
+    [Fact]
+    public void A_picked_plan_is_only_one_the_account_could_be_on()
+    {
+        Assert.Same(GitHubPlans.Free, GitHubPlans.FromKey("free", organization: false));
+        Assert.Same(GitHubPlans.Team, GitHubPlans.FromKey(" TEAM ", organization: true));
+        Assert.Null(GitHubPlans.FromKey("team", organization: false));
+        Assert.Null(GitHubPlans.FromKey("free", organization: true));   // an organization's free plan is "free-org"
+        Assert.Null(GitHubPlans.FromKey(null, organization: false));
+    }
+
     // ---------- what GitHub says is missing ----------
 
     [Fact]
@@ -120,6 +130,29 @@ public class PlanUsageTests
         Assert.Equal("Plan: Read-only", PlanUsageService.Permissions("plan=read"));
         Assert.Equal("Pull Requests: Read-only + Contents: Read-only or Issues: Read-only + Contents: Read-only",
             PlanUsageService.Permissions("pull_requests=read,contents=read; issues=read,contents=read"));
+    }
+
+    [Fact]
+    public void The_token_link_fills_in_githubs_form_with_the_grants_the_page_asks_for()
+    {
+        var at = new DateTimeOffset(2026, 12, 6, 9, 30, 0, TimeSpan.Zero);
+
+        var user = PlanUsageService.TokenFormUrl(false, "acme", at).Split('?');
+        Assert.Equal("https://github.com/settings/personal-access-tokens/new", user[0]);
+        var mine = user[1].Split('&');
+        Assert.Contains("plan=read", mine);
+        Assert.Contains("actions=read", mine);
+        Assert.Contains("expires_in=7", mine);
+        Assert.Contains("name=" + Uri.EscapeDataString("ARK plan and usage 2026-12-06 09:30"), mine);
+        // No resource owner: GitHub then takes the visitor's own account, the only owner it lists Plan under.
+        Assert.DoesNotContain(mine, q => q.StartsWith("target_name=", StringComparison.Ordinal));
+
+        var org = PlanUsageService.TokenFormUrl(true, "acme corp", at).Split('?')[1].Split('&');
+        Assert.Contains("target_name=acme%20corp", org);
+        Assert.Contains("organization_plan=read", org);
+        Assert.Contains("organization_administration=read", org);
+        Assert.Contains("actions=read", org);
+        Assert.DoesNotContain("plan=read", org);
     }
 
     // ---------- without access ----------
@@ -173,6 +206,22 @@ public class PlanUsageTests
         Assert.False(github.Asked("/users/acme/settings/billing"));
         Assert.False(github.Asked("/repos/acme/app/actions/cache/storage-limit"));
         Assert.Null(look.Rate);                              // this host's allowance is not the visitor's business
+    }
+
+    [Fact]
+    public async Task An_organizations_plan_and_bill_each_ask_for_their_own_permission()
+    {
+        var (service, _) = Make(g =>
+        {
+            Everything(g);
+            g.On("/repos/acme/app", PrivateRepo.Replace("\"private\":true", "\"private\":false").Replace("\"visibility\":\"private\"", "\"visibility\":\"public\"")
+                .Replace("\"type\":\"User\"", "\"type\":\"Organization\""));
+        });
+
+        var look = (await service.LookAsync(Repo(), null, "none", default)).Snapshot!;
+
+        Assert.Equal(PlanUsageService.NeedsOrgPlan, look.Asks.Single(a => a.Key == "plan").Needs);
+        Assert.Equal(PlanUsageService.NeedsOrgAdmin, look.Asks.Single(a => a.Key == "billing").Needs);
     }
 
     // ---------- with access ----------
@@ -268,6 +317,7 @@ public class PlanUsageTests
 
         var plan = look.Asks.Single(a => a.Key == "plan");
         Assert.Equal(AskState.Refused, plan.State);
+        Assert.Equal(PlanUsageService.NeedsOrgPlan, plan.Needs);
         Assert.Contains("owners", plan.Note);
         Assert.NotNull(look.Billing);                         // a billing manager may read the bill without the plan
         Assert.False(github.Asked("/user"));
@@ -388,6 +438,50 @@ public class PlanUsageTests
         Assert.Equal(PlanUsageService.NeedsPlan, compute.Needs);
         Assert.Equal(Tone.Locked, reading.VerdictTone);
         Assert.Contains("Lend read access", reading.Verdict);
+    }
+
+    private UsageSnapshot PublicLook(string ownerType = "User")
+    {
+        var (service, _) = Make(g =>
+        {
+            Everything(g);
+            g.On("/repos/acme/app", PrivateRepo.Replace("\"private\":true", "\"private\":false").Replace("\"visibility\":\"private\"", "\"visibility\":\"public\"")
+                .Replace("\"type\":\"User\"", $"\"type\":\"{ownerType}\""));
+        });
+        return service.LookAsync(Repo(), null, "none", default).GetAwaiter().GetResult().Snapshot!;
+    }
+
+    [Fact]
+    public void Without_the_plan_a_picked_one_gives_every_meter_its_limit()
+    {
+        var look = PublicLook();
+
+        var unpicked = new UsageReading(look);
+        Assert.True(unpicked.CanPick);
+        Assert.Null(unpicked.Account.Single(g => g.Key == "compute").Limit);
+
+        var reading = new UsageReading(look, GitHubPlans.Free);
+        Assert.Same(GitHubPlans.Free, reading.Plan);
+        Assert.Equal("GitHub Free (your pick)", reading.PlanName);
+        var compute = reading.Account.Single(g => g.Key == "compute");
+        Assert.Equal(12.0, compute.Limit!.Value);
+        Assert.Contains("of $12.00 included", compute.LimitText);
+        Assert.Equal(Tone.Locked, compute.Tone);                // the limit is known; what was used still needs access
+        Assert.Equal(500.0 / 1024, reading.Repository.Single(g => g.Key == "artifacts").Limit!.Value, 6);
+        Assert.Contains("against what GitHub Free includes", reading.Verdict);
+    }
+
+    [Fact]
+    public void A_pick_never_overrides_the_plan_github_named_and_fits_only_its_kind_of_account()
+    {
+        var named = new UsageReading(Read().Snapshot, GitHubPlans.Free);   // GitHub said Pro
+        Assert.False(named.CanPick);
+        Assert.Null(named.Picked);
+        Assert.Same(GitHubPlans.Pro, named.Plan);
+        Assert.Equal("GitHub Pro", named.PlanName);
+
+        Assert.Null(new UsageReading(PublicLook(), GitHubPlans.Team).Picked);                  // a person cannot be on Team
+        Assert.Same(GitHubPlans.Team, new UsageReading(PublicLook("Organization"), GitHubPlans.Team).Picked);
     }
 
     // ---------- keeping a look ----------
