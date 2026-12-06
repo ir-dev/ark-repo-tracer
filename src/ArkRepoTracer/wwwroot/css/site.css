@@ -173,6 +173,8 @@ button.chip:hover { background: var(--accent-soft); }
 .access .fields.solo { grid-template-columns: 1fr; }
 @media (max-width: 560px) { .access .fields { grid-template-columns: 1fr; } }
 .access .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+/* One panel for both roads: a part marked data-when shows only for the purpose the panel is open for. */
+.access[data-purpose="trace"] [data-when="usage"], .access[data-purpose="usage"] [data-when="trace"] { display: none; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; margin: 16px 0; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .device-code { font: 800 30px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.12em; padding: 14px 18px; background: var(--soft); border-radius: 12px; display: inline-block; }
@@ -501,18 +503,18 @@ h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; text-transform: upperca
 .gauge-src { font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 8px; }
 .gauge.locked .gauge-val b { color: var(--muted); }
 
-.usage-access .grant-map { margin: 14px 0 4px; padding: 12px 14px; border-radius: 12px; background: var(--bg); }
-.usage-access .grant-map ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
-.usage-access .grant-map b { display: inline-block; min-width: 200px; }
-.usage-access .grant-map span { color: var(--ink-2); }
+.access .grant-map { margin: 14px 0 4px; padding: 12px 14px; border-radius: 12px; background: var(--bg); }
+.access .grant-map ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.access .grant-map b { display: inline-block; min-width: 200px; }
+.access .grant-map span { color: var(--ink-2); }
 .grant-for { margin-top: 14px; }
 .grant-for small { display: block; color: var(--muted); }
-.usage-access[data-org="true"] [data-for="user"], .usage-access[data-org="false"] [data-for="org"] { display: none; }
+.access[data-org="true"] [data-for="user"], .access[data-org="false"] [data-for="org"] { display: none; }
 .read-guide { margin-top: 22px; }
 .read-guide .gauge-track { align-self: center; }
-#usage-read:empty { display: none; }
+.look-form #read:empty { display: none; }
 /* On a look, the form is only the access panel and a status line: with both hidden it takes no room. */
-form.look-form:has(> #usage-access[hidden]):has(> #usage-read:empty) { display: none; }
+form.look-form:has(> #access[hidden]):has(> #read:empty) { display: none; }
 
 table.plans th.yours, table.plans td.yours { background: var(--accent-soft); }
 table.plans th.yours { color: var(--accent); }

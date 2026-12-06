@@ -1,3 +1,4 @@
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -41,7 +42,7 @@
 
     <footer class="site no-print">
         <div class="wrap">
-            <span><b>ARK</b> Repo Tracer @TraceEngine.Version · reads a repository once, keeps the report, deletes the rest.</span>
+            <span><b>ARK</b> Repo Tracer @TraceEngine.Version · <span class="env" title="The environment this host runs as (ASPNETCORE_ENVIRONMENT)">@Env.EnvironmentName</span> · reads a repository once, keeps the report, deletes the rest.</span>
             <span>Scores are a reading of the history, not a verdict on the people in it.</span>
         </div>
     </footer>

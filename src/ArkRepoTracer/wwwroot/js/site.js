@@ -1,5 +1,6 @@
-// ARK Repo Tracer: the home flow (read → check access → lend access → trace), the progress page, and the
-// report's small interactions. No dependencies. Text from the server is always set with textContent.
+// ARK Repo Tracer: the intake (read → check access → lend access, then a trace or a look at plan and usage), the
+// progress page, and the report's small interactions. No dependencies. Text from the server is always set with
+// textContent.
 (function () {
   "use strict";
 
@@ -42,13 +43,14 @@
   }
 
   // A one-time approval on GitHub (the device flow). ui names the elements: go, wait, code, link, state; fail(message)
-  // reports a refusal to start. purpose asks for the scopes of that page. onGranted(handle) runs once, when approved.
-  function deviceFlow(ui, purpose, approvedText, onGranted) {
+  // reports a refusal to start. purpose() says, at the click, which road the approval is for, and so which scopes
+  // GitHub is asked for. onGranted(handle) runs once, when approved.
+  function deviceFlow(ui, purpose, onGranted) {
     var timer = null;
     if (!ui.go) return { stop: function () { } };
     ui.go.addEventListener("click", function () {
       ui.go.disabled = true;
-      post("/auth/github/device", purpose ? { purpose: purpose } : {}).then(function (r) {
+      post("/auth/github/device", { purpose: purpose() }).then(function (r) {
         ui.go.disabled = false;
         if (!r.ok) { ui.fail(r.message || "GitHub did not start the authorisation."); return; }
         ui.wait.hidden = false;
@@ -61,7 +63,7 @@
           post("/auth/github/device/poll", { handle: r.handle }).then(function (p) {
             if (p.state === "granted") {
               clearInterval(timer);
-              ui.state.textContent = approvedText;
+              ui.state.textContent = "Approved. One moment…";
               onGranted(r.handle);
             } else if (p.state === "denied" || p.state === "expired" || p.state === "error") {
               clearInterval(timer);
@@ -112,13 +114,26 @@
     document.addEventListener("scroll", function () { tip.classList.remove("on"); }, { passive: true });
   }
 
-  // ---------- home: the tracer ----------
-  var form = $("tracer");
+  // ---------- the intake: one form, two destinations ----------
+  // The same form on the home page, on plan and usage, and (with the repository in a hidden field) on a look.
+  // Everything up to the fork is shared: reading the input, the access panel, the token and the one-time approval.
+  // The purpose ("trace" or "usage") is the button that was pressed; it travels with the request, and the server
+  // answers in one shape whichever way it went: go (with the page to open), auth (with what to lend), or a refusal.
+  var form = $("intake");
   if (form) {
-    var input = $("repo"), go = $("go"), read = $("read"), access = $("access"), steps = $("steps");
-    var hint = read.firstElementChild.cloneNode(true);
+    var input = $("repo"), read = $("read"), access = $("access"), steps = $("steps"), token = $("token"), username = $("username");
+    var hint = read.firstElementChild ? read.firstElementChild.cloneNode(true) : null;
+    var home = form.getAttribute("data-purpose") || "trace";   // the page's own road: its first button, and Enter
+    var purpose = home;
     var grant = null, seq = 0, busy = false, device = null;
 
+    var say = function (nodes, isError) { sayIn(read, nodes, isError); };
+    var buttons = function (off) {
+      form.querySelectorAll("button[type=submit]").forEach(function (b) { b.disabled = off; });
+      document.querySelectorAll('button[form="intake"]').forEach(function (b) { b.disabled = off; });
+    };
+
+    // The four steps under the home page's form tell the story of a trace; a look leaves them alone.
     var setStep = function (n) {
       if (!steps) return;
       Array.prototype.forEach.call(steps.children, function (li) {
@@ -128,198 +143,158 @@
       });
     };
 
-    var say = function (nodes, isError) { sayIn(read, nodes, isError); };
-
-    var resolve = function () {
-      var value = input.value.trim();
-      var mine = ++seq;
-      if (!value) { say(hint.cloneNode(true)); return; }
-      post("/trace/resolve", { input: value }).then(function (r) {
-        if (mine !== seq || busy) return;
-        if (!r.ok) { say(r.message || "That does not look like a repository.", true); return; }
-        var parts = [el("span", "chip good", r.provider), el("b", null, r.name)];
-        if (r.branch) parts.push(el("span", "chip", "branch " + r.branch));
-        if (r.hasCredential) parts.push(el("span", "chip warn", "credential found in the link"));
-        (r.notes || []).forEach(function (n) { parts.push(el("span", null, n)); });
-        say(parts);
-      }).catch(function () { /* offline while typing: stay quiet */ });
-    };
-    var debounce;
-    input.addEventListener("input", function () {
-      clearTimeout(debounce);
-      debounce = setTimeout(resolve, 220);
-      if (!access.hidden) hideAccess();
-    });
-    if (input.value.trim()) resolve();
-
-    var hideAccess = function () {
+    var closeAccess = function () {
       access.hidden = true;
-      $("token").value = "";
-      $("username").value = "";
+      token.value = "";
+      username.value = "";
       if (device) device.stop();
       grant = null;
       setStep(1);
     };
-    $("access-cancel").addEventListener("click", hideAccess);
+    $("access-cancel").addEventListener("click", closeAccess);
 
-    var showAccess = function (r) {
+    // r is the answer to a start that asked for access; without one the panel opens as the page wrote it.
+    var openAccess = function (r) {
       access.hidden = false;
-      setStep(3);
-      $("access-title").textContent = r.state === "AuthFailed" ? "That credential was not accepted" : (r.repo.name + " needs your permission");
-      $("access-msg").textContent = r.message;
-      $("device").hidden = !r.deviceFlow;
-      var help = r.help || {};
-      $("help-label").textContent = help.label || "Read-only access token";
-      var link = $("help-url");
-      link.hidden = !help.url;
-      if (help.url) link.href = help.url;
-      var list = $("help-steps");
-      list.textContent = "";
-      (help.steps || []).forEach(function (s) { list.appendChild(el("li", null, s)); });
-      $("user-field").hidden = !help.username;
-      $("fields").classList.toggle("solo", !help.username);
-      $("token").focus();
+      access.setAttribute("data-purpose", purpose);
+      var needsUser = false;
+      if (r) {
+        $("access-title").textContent = r.title || "";
+        $("access-msg").textContent = r.message || "";
+        if ($("approve")) $("approve").hidden = !r.approve;
+        if (purpose === "usage") {
+          if (r.org === true || r.org === false) access.setAttribute("data-org", r.org ? "true" : "false");
+          else access.removeAttribute("data-org");
+          access.querySelectorAll('[data-fill="owner"]').forEach(function (n) { n.textContent = r.owner ? "@" + r.owner : ""; });
+          access.querySelectorAll('[data-fill="repo"]').forEach(function (n) { n.textContent = r.repo || "this repository"; });
+          // GitHub's token form, filled in for this owner (the server writes the links, so the grants live in one place).
+          if (r.links) access.querySelectorAll("[data-token-link]").forEach(function (a) {
+            var link = r.links[a.getAttribute("data-token-link")];
+            if (link) a.href = link;
+          });
+        } else {
+          var help = r.help || {};
+          needsUser = !!help.username;
+          $("help-label").textContent = help.label || "Read-only access token";
+          var link = $("help-url");
+          link.hidden = !help.url;
+          if (help.url) link.href = help.url;
+          var list = $("help-steps");
+          list.textContent = "";
+          (help.steps || []).forEach(function (s) { list.appendChild(el("li", null, s)); });
+        }
+        $("user-field").hidden = !needsUser;
+        $("fields").classList.toggle("solo", !needsUser);
+      }
+      if (purpose === "trace") setStep(3);
+      token.focus();
       access.scrollIntoView({ block: "nearest", behavior: "smooth" });
     };
+    document.querySelectorAll("[data-open-access]").forEach(function (b) { b.addEventListener("click", function () { openAccess(null); }); });
 
-    var start = function () {
+    // While the visitor types, say how the text reads (offline: no host is asked anything).
+    if (input.type === "text") {
+      var resolve = function () {
+        var value = input.value.trim();
+        var mine = ++seq;
+        if (!value) { if (hint) say(hint.cloneNode(true)); return; }
+        post("/intake/resolve", { input: value }).then(function (r) {
+          if (mine !== seq || busy) return;
+          if (!r.ok) { say(r.message || "That does not look like a repository.", true); return; }
+          var parts = [el("span", home === "usage" && !r.usage ? "chip warn" : "chip good", r.provider), el("b", null, r.name)];
+          if (r.branch) parts.push(el("span", "chip", "branch " + r.branch));
+          if (r.hasCredential) parts.push(el("span", "chip warn", "credential found in the link"));
+          (r.notes || []).forEach(function (n) { parts.push(el("span", null, n)); });
+          if (home === "usage" && !r.usage) parts.push(el("span", null, "Plan and usage reads GitHub.com repositories for now. This one can still be traced."));
+          say(parts);
+        }).catch(function () { /* offline while typing: stay quiet */ });
+      };
+      var debounce;
+      input.addEventListener("input", function () {
+        clearTimeout(debounce);
+        debounce = setTimeout(resolve, 220);
+        if (!access.hidden) closeAccess();
+      });
+      if (input.value.trim()) resolve();
+    }
+
+    // want is the road a button named; without one (lending, looking again) the road already taken is kept.
+    var start = function (want) {
       var value = input.value.trim();
       if (!value || busy) return;
+      // A change of mind starts clean: what was lent for one road is not carried onto the other.
+      if (want && want !== purpose) { closeAccess(); purpose = want; }
       busy = true;
-      go.disabled = true;
-      $("lend").disabled = true;
-      setStep(2);
-      say("Asking the host whether this repository can be read…");
-      post("/trace/start", { input: value, token: $("token").value, username: $("username").value, grant: grant }).then(function (r) {
+      buttons(true);
+      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "About eight questions, one a second, so this takes around ten seconds.")]);
+      else { setStep(2); say("Asking the host whether this repository can be read…"); }
+      post("/intake/start", { purpose: purpose, input: value, token: token.value, username: username.value, grant: grant }).then(function (r) {
         busy = false;
-        go.disabled = false;
-        $("lend").disabled = false;
-        $("token").value = "";   // never keep a token in the page longer than the one request
-        if (r.status === "started") {
-          setStep(4);
-          say(r.reused ? "Nothing has been pushed since this repository was last traced. Opening that report…" : "Access settled. Starting the trace…");
+        buttons(false);
+        token.value = "";                       // never keep a token in the page longer than the one request
+        if (purpose === "usage") grant = null;  // one approval, one look: the server has taken it
+        if (r.status === "go") {
+          if (purpose === "trace") setStep(4);
+          say(r.message || "Opening…");
           window.location.href = r.url;
         } else if (r.status === "auth") {
-          say([el("span", "chip warn", "needs access"), el("span", null, r.message)]);
-          showAccess(r);
+          say([el("span", "chip warn", r.chip || "needs access"), el("span", null, r.message)]);
+          openAccess(r);
         } else {
           setStep(1);
           say(r.message || "That repository could not be read.", true);
         }
       }).catch(function () {
         busy = false;
-        go.disabled = false;
-        $("lend").disabled = false;
+        buttons(false);
         setStep(1);
-        say("Could not reach the tracer. Check your connection and try again.", true);
+        say("Could not reach this host. Check your connection and try again.", true);
       });
     };
-    form.addEventListener("submit", function (e) { e.preventDefault(); start(); });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      start(e.submitter ? e.submitter.getAttribute("data-go") : null);
+    });
+    // Enter in the panel lends for the road the panel is open for. Left to the browser it would press the form's
+    // first button, which may be the other road.
+    [token, username].forEach(function (field) {
+      field.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); start(null); }
+      });
+    });
 
     device = deviceFlow({
       go: $("device-go"), wait: $("device-wait"), code: $("device-code"), link: $("device-url"), state: $("device-state"),
       fail: function (m) { $("access-msg").textContent = m; }
-    }, null, "Approved. Starting the trace…", function (handle) { grant = handle; start(); });
-  }
+    }, function () { return purpose; }, function (handle) { grant = handle; start(null); });
 
-  // ---------- plan and usage ----------
-  // One form on both pages: on the first a text box, on a look a hidden field with the repository. The access panel,
-  // the token and the one-time approval are the same on both.
-  var uform = $("usage-form");
-  if (uform) {
-    var uinput = $("usage-repo"), ugo = $("usage-go"), uread = $("usage-read"), uaccess = $("usage-access"), utoken = $("u-token");
-    var uhint = uread && uread.firstElementChild ? uread.firstElementChild.cloneNode(true) : null;
-    var ubusy = false, ugrant = null, useq = 0, udevice = null;
-    var usay = function (nodes, isError) { sayIn(uread, nodes, isError); };
-    var buttons = function (off) {
-      [ugo, $("u-lend")].forEach(function (b) { if (b) b.disabled = off; });
-      document.querySelectorAll('button[form="usage-form"]').forEach(function (b) { b.disabled = off; });
-    };
+    // The approval by redirect: the server says where on github.com to go, and remembers the repository and the
+    // road. GitHub sends the visitor back to the page of that road, which then starts on its own (data-resume).
+    var githubGo = $("github-go");
+    if (githubGo) githubGo.addEventListener("click", function () {
+      githubGo.disabled = true;
+      post("/auth/github/start", { purpose: purpose, input: input.value.trim() }).then(function (r) {
+        if (r.ok && r.url) { window.location.href = r.url; return; }
+        githubGo.disabled = false;
+        $("access-msg").textContent = r.message || "GitHub's approval could not be started. Lend a token instead.";
+      }).catch(function () { githubGo.disabled = false; });
+    });
 
-    var openAccess = function (r) {
-      uaccess.hidden = false;
-      if (r) {
-        if (r.org === true || r.org === false) uaccess.setAttribute("data-org", r.org ? "true" : "false");
-        else uaccess.removeAttribute("data-org");
-        uaccess.querySelectorAll('[data-fill="owner"]').forEach(function (n) { n.textContent = r.owner ? "@" + r.owner : ""; });
-        uaccess.querySelectorAll('[data-fill="repo"]').forEach(function (n) { n.textContent = r.repo || "this repository"; });
-        // GitHub's token form, filled in for this owner (the server writes the links, so the grants live in one place).
-        if (r.links) uaccess.querySelectorAll("[data-token-link]").forEach(function (a) {
-          var link = r.links[a.getAttribute("data-token-link")];
-          if (link) a.href = link;
-        });
-        $("usage-access-title").textContent = r.refused ? "That access was not enough" : "Lend read access for one look";
-        $("usage-access-msg").textContent = r.message || "";
-      }
-      utoken.focus();
-      uaccess.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    };
-    var closeAccess = function () {
-      uaccess.hidden = true;
-      utoken.value = "";
-      if (udevice) udevice.stop();
-      ugrant = null;
-    };
-    document.querySelectorAll("[data-open-access]").forEach(function (b) { b.addEventListener("click", function () { openAccess(null); }); });
-    $("u-access-cancel").addEventListener("click", closeAccess);
-
-    // On the first page, say how the pasted text reads while it is typed (offline: nothing is asked of GitHub).
-    if (uinput.type === "text") {
-      var uresolve = function () {
-        var value = uinput.value.trim();
-        var mine = ++useq;
-        if (!value) { if (uhint) usay(uhint.cloneNode(true)); return; }
-        post("/trace/resolve", { input: value }).then(function (r) {
-          if (mine !== useq || ubusy) return;
-          if (!r.ok) { usay(r.message || "That does not look like a repository.", true); return; }
-          var github = r.provider === "GitHub";
-          var parts = [el("span", github ? "chip good" : "chip warn", r.provider), el("b", null, r.name)];
-          if (!github) parts.push(el("span", null, "Plan and usage reads GitHub repositories for now."));
-          if (r.hasCredential) parts.push(el("span", "chip warn", "credential found in the link"));
-          usay(parts);
-        }).catch(function () { /* offline while typing: stay quiet */ });
-      };
-      var udebounce;
-      uinput.addEventListener("input", function () {
-        clearTimeout(udebounce);
-        udebounce = setTimeout(uresolve, 220);
-        if (!uaccess.hidden) closeAccess();
-      });
-      if (uinput.value.trim()) uresolve();
+    // Back from GitHub. With an approval the server marks the form and holds the grant in a cookie of its own, so
+    // the start carries none. Without one, the address says why, in one of three words.
+    var came = new URLSearchParams(window.location.search).get("github");
+    var why = {
+      denied: "Access was declined on GitHub. Nothing was lent.",
+      expired: "That approval took too long, or was started in another browser. Start it again.",
+      failed: "GitHub did not complete the approval. Try again, or lend a token instead."
+    }[came];
+    if (came && window.history.replaceState) {
+      var clean = new URL(window.location.href);
+      clean.searchParams.delete("github");
+      window.history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
     }
-
-    var look = function () {
-      var value = uinput.value.trim();
-      if (!value || ubusy) return;
-      ubusy = true;
-      buttons(true);
-      usay([el("span", "chip spin", "asking GitHub"), el("span", null, "About eight questions, one a second, so this takes around ten seconds.")]);
-      post("/usage/check", { input: value, token: utoken.value, grant: ugrant }).then(function (r) {
-        ubusy = false;
-        buttons(false);
-        utoken.value = "";   // never keep a token in the page longer than the one request
-        ugrant = null;       // one approval, one look
-        if (r.status === "ready") {
-          usay("Done. Opening the figures…");
-          window.location.href = r.url;
-        } else if (r.status === "auth") {
-          usay([el("span", "chip warn", r.refused ? "not enough access" : "needs access"), el("span", null, r.message)]);
-          openAccess(r);
-        } else {
-          usay(r.message || "That repository could not be read.", true);
-        }
-      }).catch(function () {
-        ubusy = false;
-        buttons(false);
-        usay("Could not reach this host. Check your connection and try again.", true);
-      });
-    };
-    uform.addEventListener("submit", function (e) { e.preventDefault(); look(); });
-
-    udevice = deviceFlow({
-      go: $("u-device-go"), wait: $("u-device-wait"), code: $("u-device-code"), link: $("u-device-url"), state: $("u-device-state"),
-      fail: function (m) { $("usage-access-msg").textContent = m; }
-    }, "usage", "Approved. Looking…", function (handle) { ugrant = handle; look(); });
+    if (form.getAttribute("data-resume") === "1" && input.value.trim()) start(null);
+    else if (why) { ++seq; say(why, true); }
   }
 
   // ---------- progress page ----------

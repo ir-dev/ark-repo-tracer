@@ -1,4 +1,6 @@
 using Ark.oAuth;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace ArkRepoTracer;
 
@@ -24,5 +26,26 @@ public static class ArkAccess
     {
         o.Config.AccountSwitch.RequireArkClaims = true;
         o.Config.AccountSwitch.RequiredClaims = [Admin];
+    }
+
+    /// <summary>
+    /// Applies <c>ark_oauth_client:ResponseMode</c>. Call after <c>AddArkOidcClient</c>.
+    ///
+    /// With <c>form_post</c> the identity server hands the sign-in back in the body of a POST to
+    /// <c>/signin-oidc</c>, not in its query string. The answer always names the server that gave
+    /// it (<c>iss=https://…</c>, RFC 9207), and the firewall in front of this host refuses any query
+    /// string that links to another site: the callback got a 403 from the web server and never
+    /// reached this application, on every sign-in, while the same build worked on localhost.
+    ///
+    /// Ark.oAuth.Client 2.4.9 always asks for <c>query</c>. The release after it reads the same
+    /// setting itself, and this method can then be removed.
+    /// </summary>
+    public static IServiceCollection AddArkResponseMode(this IServiceCollection services, IConfiguration configuration)
+    {
+        var mode = configuration["ark_oauth_client:ResponseMode"]?.Trim();
+        if (string.Equals(mode, OpenIdConnectResponseMode.FormPost, StringComparison.OrdinalIgnoreCase))
+            services.PostConfigure<OpenIdConnectOptions>(ArkOidcClient.OidcScheme,
+                o => o.ResponseMode = OpenIdConnectResponseMode.FormPost);
+        return services;
     }
 }

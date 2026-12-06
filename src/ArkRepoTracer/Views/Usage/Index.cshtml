@@ -2,7 +2,6 @@
 @{
     ViewData["Title"] = "Plan and usage of a GitHub repository";
     ViewData["Description"] = "Paste a GitHub repository. See the plan its owner is on, everything that plan includes, and how much of it is used this month.";
-    var access = new UsageAccessModel(Model.DeviceFlow, Open: false);
 }
 
 <section class="hero">
@@ -10,19 +9,7 @@
         <h1>Where do you stand <em>on your GitHub plan?</em></h1>
         <p class="lede">Paste a repository. See the plan its owner is on, everything that plan includes, and how much of it is used this month: Actions minutes, storage, packages, Git LFS and Codespaces, beside what the repository itself takes up.</p>
 
-        <form class="tracer" id="usage-form" autocomplete="off" novalidate>
-            <div class="row">
-                <label class="sr" for="usage-repo">GitHub repository link or owner/repo</label>
-                <input class="input" id="usage-repo" name="input" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
-                       placeholder="github.com/owner/repo · owner/repo" value="@Model.Prefill" maxlength="2000" autofocus />
-                <button class="btn" id="usage-go" type="submit">Show usage</button>
-            </div>
-            <div class="read" id="usage-read" aria-live="polite">
-                <span>GitHub repositories for now. A public repository shows its own figures straight away; the plan and the bill need read access, which you lend for one look.</span>
-            </div>
-
-            <partial name="_Access" model="access" />
-        </form>
+        <partial name="_Intake" model="new IntakeModel(Purpose.Usage, Model.Approval, Model.Prefill, Model.Resume)" />
     </div>
 </section>
 

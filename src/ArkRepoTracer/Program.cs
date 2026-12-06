@@ -20,6 +20,9 @@ builder.Services.Configure<GitHubOptions>(builder.Configuration.GetSection("GitH
 
 // Only an account holding ark_repo_tracer.admin may sign in at all; anyone else is refused at the callback.
 builder.Services.AddArkOidcClient(builder.Configuration, ArkAccess.Configure);
+// ark_oauth_client:ResponseMode = form_post: the sign-in comes back in a POST body, because the host's
+// firewall refuses a callback URL that carries the identity server's address (see ArkAccess).
+builder.Services.AddArkResponseMode(builder.Configuration);
 // Tracer:SignInTrace records what each sign-in's access token carried and what the gate decided (App_Data/logs).
 if (builder.Configuration.GetValue("Tracer:SignInTrace", false)) builder.Services.AddSignInTrace();
 builder.Services.AddControllersWithViews();
@@ -41,6 +44,7 @@ static SocketsHttpHandler Handler() => new()
 };
 builder.Services.AddHttpClient<ProviderClient>().ConfigurePrimaryHttpMessageHandler(Handler);
 builder.Services.AddHttpClient<GitHubDeviceFlow>().ConfigurePrimaryHttpMessageHandler(Handler);
+builder.Services.AddHttpClient<GitHubWebFlow>().ConfigurePrimaryHttpMessageHandler(Handler);
 
 builder.Services.AddSingleton<WorkspaceManager>();
 builder.Services.AddSingleton<HostGate>();
@@ -51,7 +55,10 @@ builder.Services.AddSingleton<TraceRegistry>();
 builder.Services.AddSingleton<FixPromptService>();
 builder.Services.AddSingleton<BadgeRenderer>();
 builder.Services.AddSingleton<TraceCoordinator>();
+builder.Services.AddSingleton<GitHubGrants>();
 builder.Services.AddSingleton<ArkRepoTracer.Controllers.UsageLooks>();
+// The steps a trace and a look share, before the road forks (IntakeController).
+builder.Services.AddTransient<RepoIntake>();
 builder.Services.AddTransient<PlanUsageService>();
 builder.Services.AddTransient<AccessProbeService>();
 builder.Services.AddTransient<TraceEngine>();

@@ -56,10 +56,30 @@ public sealed class TracerOptions
     public bool SignInTrace { get; set; }
 }
 
+/// <summary>How a visitor can approve this host on GitHub without creating a token.</summary>
+public enum ApprovalKind
+{
+    None,       // no OAuth app is configured: a token is the only way
+    Device,     // a code typed on github.com (no client secret, no callback)
+    Redirect,   // one click: GitHub asks, and sends the visitor back
+}
+
 /// <summary>The "GitHub" configuration section.</summary>
 public sealed class GitHubOptions
 {
-    /// <summary>Client id of a GitHub OAuth app with the device flow enabled. Empty = the "Authorize with GitHub" option is hidden.</summary>
+    /// <summary>Client id of the GitHub OAuth app. Public: it appears in every approval link.</summary>
+    public string ClientId { get; set; } = "";
+
+    /// <summary>
+    /// Client secret of the GitHub OAuth app. With it (and a client id) "Authorize with GitHub" is one click and a
+    /// redirect back. A secret: it is empty in appsettings.json and set per machine, like <c>ark_oauth_client:ClientSecret</c>.
+    /// </summary>
+    public string ClientSecret { get; set; } = "";
+
+    /// <summary>
+    /// Client id of a GitHub OAuth app with the device flow enabled. Set, it offers the approval by a typed code
+    /// wherever the redirect is not configured, and stands in for <see cref="ClientId"/> when that is empty.
+    /// </summary>
     public string DeviceFlowClientId { get; set; } = "";
 
     /// <summary>Optional token for the host's own metadata calls on public repositories (raises the API rate limit). Never used to read a repository a visitor could not read.</summary>
@@ -67,4 +87,13 @@ public sealed class GitHubOptions
 
     public string ApiBase { get; set; } = "https://api.github.com";
     public string WebBase { get; set; } = "https://github.com";
+
+    /// <summary>The OAuth app's client id, under either name.</summary>
+    public string OAuthClientId => (string.IsNullOrWhiteSpace(ClientId) ? DeviceFlowClientId : ClientId).Trim();
+
+    public bool RedirectFlow => OAuthClientId.Length > 0 && !string.IsNullOrWhiteSpace(ClientSecret);
+    public bool DeviceFlow => !string.IsNullOrWhiteSpace(DeviceFlowClientId);
+
+    /// <summary>The approval the access panel offers: the redirect where it is configured, the typed code otherwise.</summary>
+    public ApprovalKind Approval => RedirectFlow ? ApprovalKind.Redirect : DeviceFlow ? ApprovalKind.Device : ApprovalKind.None;
 }

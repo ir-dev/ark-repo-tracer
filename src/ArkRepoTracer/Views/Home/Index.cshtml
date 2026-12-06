@@ -21,56 +21,7 @@
         <h1>Every repository has a story. <em>Read all of it.</em></h1>
         <p class="lede">Paste a repository. ARK Repo Tracer walks its history from the first commit to the last and hands back one honest report: who built it, how it is holding up, and what is hiding in it.</p>
 
-        <form class="tracer" id="tracer" autocomplete="off" novalidate>
-            <div class="row">
-                <label class="sr" for="repo">Repository link, owner/repo, or clone command</label>
-                <input class="input" id="repo" name="input" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
-                       placeholder="github.com/owner/repo · owner/repo · git clone … · any git URL" value="@Model.Prefill" maxlength="2000" autofocus />
-                <button class="btn" id="go" type="submit">Trace it</button>
-            </div>
-            <div class="read" id="read" aria-live="polite">
-                <span>Understands browser links, clone URLs (https or SSH), <code>owner/repo</code>, <code>git clone …</code>, <code>gh repo clone …</code>, GitLab, Bitbucket, Azure DevOps, gists and GitHub repository ids.</span>
-            </div>
-
-            <div class="card tone warn access" id="access" hidden>
-                <h2><span id="access-title">This repository needs your permission</span></h2>
-                <p id="access-msg" style="margin-top:6px"></p>
-
-                <div id="device" hidden>
-                    <div class="actions">
-                        <button class="btn" id="device-go" type="button">Authorise with GitHub</button>
-                        <span class="muted small">Nothing to copy or create: approve a one-time code on github.com.</span>
-                    </div>
-                    <div id="device-wait" hidden style="margin-top:14px">
-                        <p>Open <a id="device-url" href="#" target="_blank" rel="noopener noreferrer">github.com/login/device</a> and enter this code:</p>
-                        <p style="margin-top:10px"><span class="device-code" id="device-code"></span></p>
-                        <p class="muted small" id="device-state" style="margin-top:8px">Waiting for you to approve…</p>
-                    </div>
-                    <div class="or">or lend a token</div>
-                </div>
-
-                <p><b id="help-label">Read-only access token</b> <a id="help-url" href="#" target="_blank" rel="noopener noreferrer" class="small">Create one</a></p>
-                <ol id="help-steps"></ol>
-                <div class="fields" id="fields">
-                    <label class="field" id="user-field">User name <span class="muted" style="font-weight:400">(only if your host needs one)</span>
-                        <input class="input" id="username" name="username" type="text" autocomplete="off" spellcheck="false" maxlength="256" />
-                    </label>
-                    <label class="field">Token
-                        <input class="input" id="token" name="token" type="password" autocomplete="off" spellcheck="false" maxlength="4096" />
-                    </label>
-                </div>
-                <div class="actions">
-                    <button class="btn" id="lend" type="submit">Lend access and trace</button>
-                    <button class="btn quiet" id="access-cancel" type="button">Cancel</button>
-                </div>
-                <ul class="promise">
-                    <li>Used for one clone, and sent only to the repository's own host.</li>
-                    <li>Held in memory. Never written to disk, to a log, or into the report.</li>
-                    <li>Discarded the moment the clone finishes. The copy is deleted when the report is ready.</li>
-                    <li>The report carries a ledger showing when each of those things happened.</li>
-                </ul>
-            </div>
-        </form>
+        <partial name="_Intake" model="new IntakeModel(Purpose.Trace, Model.Approval, Model.Prefill, Model.Resume)" />
     </div>
 </section>
 

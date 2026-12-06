@@ -15,7 +15,7 @@
     var lentButRefused = s.Lent && r.Locked.Count > 0;
     var lockedMeters = r.Account.Concat(r.Repository).Count(g => g.Tone == Tone.Locked);
     var expires = s.At + UsageLooks.Keep;
-    var access = new UsageAccessModel(Model.DeviceFlow, Open: !s.Lent && r.Locked.Count > 0, f.OwnerIsOrg, f.Owner, f.FullName,
+    var access = new AccessPanelModel(Purpose.Usage, Model.Approval, Open: !s.Lent && r.Locked.Count > 0, f.OwnerIsOrg, f.Owner, f.FullName,
         Title: lentButRefused ? "Look again with more access" : "Lend read access for one look");
     string P(double v) => v.ToString("0.#", inv);
 }
@@ -100,10 +100,11 @@
             </div>
         </div>
     }
-    <form id="usage-form" class="look-form" autocomplete="off" novalidate>
-        <input type="hidden" id="usage-repo" name="input" value="@f.FullName" />
+    @* The same intake as the first page, with the repository already known: only the access panel and a status line. *@
+    <form id="intake" class="look-form" data-purpose="usage" autocomplete="off" novalidate>
+        <input type="hidden" id="repo" name="input" value="@f.FullName" />
         <partial name="_Access" model="access" />
-        <div class="read" id="usage-read" aria-live="polite"></div>
+        <div class="read" id="read" aria-live="polite"></div>
     </form>
 
     <section class="section" id="account">
@@ -356,7 +357,7 @@
                     }
                     else
                     {
-                        <button class="btn quiet small" type="submit" form="usage-form">Look again</button>
+                        <button class="btn quiet small" type="submit" form="intake">Look again</button>
                     }
                     <a class="btn quiet small" href="~/?repo=@Uri.EscapeDataString(f.FullName)">Trace its history</a>
                 </p>

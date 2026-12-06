@@ -115,6 +115,11 @@ delete its report from the report's own page.
 
 ## Plan and usage
 
+One form, two destinations: the home page and `/usage` carry the same form, and its two buttons are the two
+roads. Reading what you paste, asking for access and lending it are the same steps for both
+(`POST /intake/start` with `purpose=trace` or `purpose=usage`); only then does the road fork, to a trace or to
+a look. Each asks for no more access than it reads.
+
 `/usage` answers a different question from a trace: where does a repository's owner stand on its GitHub plan
 this month? Paste a GitHub repository and the page shows the plan the account is on, everything that plan
 includes, and how much of it is used. Each allowance gets a meter with a mark for how much of the month has
@@ -438,14 +443,50 @@ sections of `appsettings.json`. For values that belong to one machine, use envir
 | `Tracer:AllowPrivateHosts` | `false` | Allow repositories on private addresses, for a forge on your own network. |
 | `Tracer:AllowLocalPaths` | `false` | Allow local paths and `file://`. For development only. |
 | `Tracer:TrustForwardedHeaders` | `false` | Take the client address and scheme from the one reverse proxy in front. Without it, rate limits and the host's record see the proxy's address. |
-| `GitHub:DeviceFlowClientId` | empty | Client id of a GitHub OAuth app with the device flow enabled. Empty hides "Authorise with GitHub". |
+| `GitHub:ClientId` | empty | Client id of a GitHub OAuth app. |
+| `GitHub:ClientSecret` | empty | Its client secret. With both set, the access panel offers "Authorize with GitHub": one click, and GitHub sends the visitor back. A secret: keep it out of `appsettings.json`. |
+| `GitHub:DeviceFlowClientId` | empty | Client id of a GitHub OAuth app with the device flow enabled. Where no secret is set it offers "Approve on GitHub" by a typed code instead, and it stands in for `GitHub:ClientId` when that is empty. |
 | `GitHub:ApiToken` | empty | Optional token for metadata calls about public repositories, to raise the API rate limit. It is never used to clone. |
 
 ### Authorise with GitHub
 
-Lending a token works with no setup. To also offer a one-time approval on github.com, register an OAuth app
-under your GitHub account or organisation, tick **Enable Device Flow**, and set its client id as
-`GitHub:DeviceFlowClientId`. No client secret is needed and none is used.
+Lending a token works with no setup. To also let a visitor approve on github.com without creating a token,
+register an OAuth app under your GitHub account or organisation. It can be offered in two ways, and the access
+panel shows one of them: the redirect where it is configured, the typed code otherwise. A trace asks GitHub for
+`repo`; plan and usage asks for `repo user read:org`. Either way the token is held in memory under a random
+handle for at most ten minutes, used for one trace or one look, and wiped.
+
+**By redirect (one click).** Set `GitHub:ClientId` and `GitHub:ClientSecret`. The visitor presses "Authorize
+with GitHub", approves on github.com, and comes back to the page they left, which carries on by itself. On the
+OAuth app, register the full callback address of every host that runs this application, and leave wildcard
+matching off:
+
+```
+https://your-host/auth/github/callback
+http://localhost:5086/auth/github/callback
+https://localhost:7009/auth/github/callback
+```
+
+The client secret is handled like `ark_oauth_client:ClientSecret`: empty in `appsettings.json`, set in
+`appsettings.Local.json` on a development machine, and in the deployed settings on a server (for the GitHub
+Actions deploy here, inside the `APPSETTINGS_DEPLOY` secret).
+
+```json
+{ "GitHub": { "ClientId": "…", "ClientSecret": "…" } }
+```
+
+The return from GitHub is tied to the browser that left for it (a `state` kept on this host, a cookie, and
+PKCE), so a link made from someone else's approval finishes nothing. What the visitor had asked for never
+travels through GitHub. Behind a reverse proxy that ends TLS, turn on `Tracer:TrustForwardedHeaders`, or the
+callback address this host sends will say `http` and GitHub will refuse it. The approvals in flight live in
+this process's memory: run one instance, and expect a visitor who was on github.com during a restart to be
+asked to start again.
+
+**By a typed code (the device flow).** Tick **Enable Device Flow** on the OAuth app and set its client id as
+`GitHub:DeviceFlowClientId`. No client secret is needed and no callback is ever called: the visitor types a
+code on github.com and this host asks GitHub for the result. One client id then works from every host with
+nothing more to register. It is the fallback: with a client secret set, the redirect is offered instead, and
+the device flow can be left off on the OAuth app.
 
 ## Hosting it
 
@@ -461,6 +502,11 @@ under your GitHub account or organisation, tick **Enable Device Flow**, and set 
 - Reports of public repositories are filed under the repository's name, so anyone who can reach the host can
   open them and can see whether a public repository was traced here.
 - The scratch folder needs room for the largest repository you expect, times `MaxConcurrentTraces`.
+- The console's sign-in comes back from the identity server as a form post (`ark_oauth_client:ResponseMode` is
+  `form_post`). The answer carries the identity server's address, and a web application firewall that
+  refuses a query string linking to another site (ModSecurity's "Off-Domain Reference/Link" rule) answers
+  `/signin-oidc?…&iss=https://…` with its own 403 before the application sees it. Leave the setting as it is
+  unless the host has no such firewall and you prefer `query`.
 - Behind a reverse proxy, set `Tracer:TrustForwardedHeaders` so that rate limits apply per visitor and the
   record shows the visitor's address, not the proxy's.
 - The private-address check is made when access is checked, before the clone. If you need a hard guarantee
@@ -491,8 +537,11 @@ under your GitHub account or organisation, tick **Enable Device Flow**, and set 
 
 ```
 src/ArkRepoTracer/
-  Controllers/   home, trace (resolve, start, progress, device flow), report (everything under a repository's
-                 folder: the page, JSON, Markdown, fix plan, badge image and script), usage (plan and usage)
+  Controllers/   home, intake (the steps a trace and a look share: read the input, pick the credential, then
+                 the fork), GitHub auth (approving on GitHub, by redirect or by a typed code), trace
+                 (progress), usage (a look at plan and usage), report
+                 (everything under a repository's folder: the page, JSON, Markdown, fix plan, badge image
+                 and script)
   Services/      input parser, access probe, git runner, the host gate (pacing, rate limits, debounce), trace
                  queue and engine, report addresses and store, the host's record of repositories and trace
                  requests (SQLite), charts, AI contribution (the rule book), recommendations, fix-it prompts,

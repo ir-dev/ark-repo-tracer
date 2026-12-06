@@ -22,18 +22,20 @@ public sealed class GitHubDeviceFlow
     private readonly HttpClient _http;
     private readonly GitHubOptions _options;
     private readonly IMemoryCache _cache;
+    private readonly GitHubGrants _grants;
 
     public GitHubDeviceFlow(HttpClient http, IOptions<GitHubOptions> options, IMemoryCache cache)
     {
         _http = http;
         _options = options.Value;
         _cache = cache;
+        _grants = new GitHubGrants(cache);
         _http.Timeout = TimeSpan.FromSeconds(20);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("ark-repo-tracer/1.0");
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
     }
 
-    public bool Enabled => !string.IsNullOrWhiteSpace(_options.DeviceFlowClientId);
+    public bool Enabled => _options.DeviceFlow;
 
     private sealed record Pending(string DeviceCode, DateTimeOffset NextPoll, int Interval);
 
@@ -46,6 +48,9 @@ public sealed class GitHubDeviceFlow
     /// fine-grained token for anyone who wants to grant only reading.
     /// </summary>
     public const string UsageScope = "repo user read:org";
+
+    /// <summary>The scopes one purpose asks for: no more than its destination reads.</summary>
+    public static string ScopeFor(Purpose purpose) => purpose == Purpose.Usage ? UsageScope : TraceScope;
 
     public async Task<DeviceStart?> StartAsync(CancellationToken ct, string scope = TraceScope)
     {
@@ -70,7 +75,7 @@ public sealed class GitHubDeviceFlow
 
     public async Task<DevicePoll> PollAsync(string handle, CancellationToken ct)
     {
-        if (_cache.TryGetValue("grant:" + handle, out _)) return new DevicePoll("granted");
+        if (_grants.Peek(handle) is not null) return new DevicePoll("granted");
         if (!_cache.TryGetValue("device:" + handle, out Pending? pending) || pending is null) return new DevicePoll("expired", "The code has expired. Start again.");
         if (DateTimeOffset.UtcNow < pending.NextPoll) return new DevicePoll("pending");
 
@@ -87,8 +92,8 @@ public sealed class GitHubDeviceFlow
         if (root.TryGetProperty("access_token", out var token) && token.GetString() is { Length: > 0 } value)
         {
             _cache.Remove("device:" + handle);
-            // Ten minutes to start the trace; the grant is taken (and removed) the moment a trace uses it.
-            _cache.Set("grant:" + handle, new RepoCredential(null, value), TimeSpan.FromMinutes(10));
+            // A few minutes to use it; the grant is taken (and removed) the moment a trace or a look uses it.
+            _grants.Put(handle, new RepoCredential(null, value));
             return new DevicePoll("granted");
         }
         var error = root.TryGetProperty("error", out var err) ? err.GetString() : null;
@@ -112,15 +117,9 @@ public sealed class GitHubDeviceFlow
         }
     }
 
-    /// <summary>Hands the token to exactly one trace and forgets it.</summary>
-    public RepoCredential? TakeGrant(string? handle)
-    {
-        if (string.IsNullOrEmpty(handle) || !_cache.TryGetValue("grant:" + handle, out RepoCredential? credential)) return null;
-        _cache.Remove("grant:" + handle);
-        return credential;
-    }
+    /// <summary>Hands the token to exactly one trace or one look and forgets it.</summary>
+    public RepoCredential? TakeGrant(string? handle) => _grants.Take(handle);
 
-    /// <summary>Looks at a grant without consuming it (the access check runs before the trace starts).</summary>
-    public RepoCredential? PeekGrant(string? handle) =>
-        !string.IsNullOrEmpty(handle) && _cache.TryGetValue("grant:" + handle, out RepoCredential? credential) ? credential : null;
+    /// <summary>Looks at a grant without consuming it.</summary>
+    public RepoCredential? PeekGrant(string? handle) => _grants.Peek(handle);
 }

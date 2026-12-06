@@ -1,19 +1,14 @@
-using ArkRepoTracer.Models;
 using ArkRepoTracer.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 
 namespace ArkRepoTracer.Controllers;
 
-public sealed record UsageHomeModel(bool DeviceFlow, string? Prefill);
+/// <param name="Resume">The visitor is just back from approving on GitHub: the page takes the look they had asked for.</param>
+public sealed record UsageHomeModel(ApprovalKind Approval, string? Prefill, bool Resume = false);
 
-public sealed record UsageShowModel(UsageReading Reading, bool DeviceFlow);
-
-/// <summary>The access panel, on the first page (filled in by script once the owner is known) and on a look.</summary>
-/// <param name="OwnerIsOrg">Which checklist to show: an organization's, a person's, or (null) both.</param>
-public sealed record UsageAccessModel(bool DeviceFlow, bool Open, bool? OwnerIsOrg = null, string? Owner = null, string? Repo = null,
-    string Title = "Lend read access for one look", string? Message = null);
+public sealed record UsageShowModel(UsageReading Reading, ApprovalKind Approval);
 
 /// <summary>
 /// Looks at plan and usage, kept in this host's memory for a short while, each for the one browser that asked.
@@ -52,80 +47,29 @@ public static class LookCookie
 }
 
 /// <summary>
-/// Plan and usage: paste a repository, lend read access, and see the owner's plan, what it includes, and how much of
-/// it is used this month, beside what the repository itself takes up. GitHub only, for now.
+/// Plan and usage: the owner's plan, what it includes, and how much of it is used this month, beside what the
+/// repository itself takes up. GitHub only, for now. A look is taken by the intake; this shows it.
 /// </summary>
 public sealed class UsageController : Controller
 {
-    private readonly RepoReferenceParser _parser;
-    private readonly PlanUsageService _usage;
-    private readonly GitHubDeviceFlow _device;
+    private readonly GitHubOptions _github;
+    private readonly GitHubGrants _grants;
     private readonly UsageLooks _looks;
 
-    public UsageController(RepoReferenceParser parser, PlanUsageService usage, GitHubDeviceFlow device, UsageLooks looks)
+    public UsageController(IOptions<GitHubOptions> github, GitHubGrants grants, UsageLooks looks)
     {
-        _parser = parser;
-        _usage = usage;
-        _device = device;
+        _github = github.Value;
+        _grants = grants;
         _looks = looks;
     }
 
     [HttpGet("/usage")]
-    public IActionResult Index(string? repo) => View(new UsageHomeModel(_device.Enabled, repo is { Length: <= 2000 } ? repo : null));
-
-    /// <summary>
-    /// One look. The credential (a lent token, a one-time GitHub approval, or one embedded in the pasted link) is used
-    /// for the calls of this request and wiped before the answer leaves. Without one, only what GitHub shows anyone is read.
-    /// </summary>
-    [HttpPost("/usage/check"), ValidateAntiForgeryToken, EnableRateLimiting("probe")]
-    public async Task<IActionResult> Check([FromForm] StartRequest request, CancellationToken ct)
+    public IActionResult Index(string? repo)
     {
-        var parsed = _parser.Parse(request.Input);
-        if (!parsed.Ok) return Json(new { status = "invalid", message = parsed.Error });
-        var repo = parsed.Repo!;
-        if (!PlanUsageService.Supports(repo))
-            return Json(new { status = "unsupported", message = $"Plan and usage reads GitHub.com repositories for now; this one is on {repo.ProviderName}. You can still trace it from the home page." });
-
-        RepoCredential? credential = null;
-        var mode = "none";
-        if (!string.IsNullOrWhiteSpace(request.Token) && request.Token.Length <= 4096) { credential = new RepoCredential(null, request.Token.Trim()); mode = "token"; }
-        // One approval on GitHub, one look: the grant is taken here and forgotten.
-        else if (_device.TakeGrant(request.Grant) is { } granted) { credential = granted; mode = "device"; }
-        else if (parsed.EmbeddedCredential is { } embedded) { credential = embedded; mode = "token"; }
-
-        try
-        {
-            var outcome = await _usage.LookAsync(repo, credential, mode, ct);
-            switch (outcome.Status)
-            {
-                case "ready":
-                    var look = outcome.Snapshot!;
-                    _looks.Put(look);
-                    LookCookie.Add(HttpContext, look.OwnerKey);
-                    return Json(new { status = "ready", url = Url.Action(nameof(Show), new { id = look.Id }) });
-                case "auth":
-                    return Json(new
-                    {
-                        status = "auth",
-                        message = outcome.Message,
-                        owner = outcome.Owner,
-                        org = outcome.OwnerIsOrg,
-                        refused = outcome.TokenRefused,
-                        repo = repo.DisplayName,
-                        links = new
-                        {
-                            user = PlanUsageService.TokenFormUrl(false, outcome.Owner, DateTimeOffset.UtcNow),
-                            org = PlanUsageService.TokenFormUrl(true, outcome.Owner, DateTimeOffset.UtcNow),
-                        },
-                    });
-                default:
-                    return Json(new { status = "blocked", message = outcome.Message });
-            }
-        }
-        finally
-        {
-            credential?.Wipe();
-        }
+        // Back from approving on GitHub for a look: the repository is the one that was asked about before leaving.
+        var resume = _grants.TakeResume(GitHubCookies.Read(Request, GitHubCookies.Grant)) is { Purpose: Purpose.Usage } back ? back : null;
+        if (resume is not null) Response.Headers.CacheControl = "no-store";
+        return View(new UsageHomeModel(_github.Approval, resume?.Input ?? (repo is { Length: <= 2000 } ? repo : null), resume is not null));
     }
 
     /// <param name="plan">The plan the visitor says the account is on (free, pro, free-org, team, enterprise), used
@@ -139,6 +83,6 @@ public sealed class UsageController : Controller
             Response.StatusCode = StatusCodes.Status404NotFound;
             return View("Gone");
         }
-        return View(new UsageShowModel(new UsageReading(look, GitHubPlans.FromKey(plan, look.Facts.OwnerIsOrg)), _device.Enabled));
+        return View(new UsageShowModel(new UsageReading(look, GitHubPlans.FromKey(plan, look.Facts.OwnerIsOrg)), _github.Approval));
     }
 }

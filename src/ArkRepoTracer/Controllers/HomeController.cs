@@ -1,24 +1,28 @@
 using ArkRepoTracer.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace ArkRepoTracer.Controllers;
 
 /// <param name="SelfBadge">What ARK Repo Tracer's own badge shows on this host, or null when this host never traced it.</param>
 /// <param name="BaseUrl">Scheme and host of the request, for the embed snippets a visitor copies to another site.</param>
-public sealed record HomeViewModel(List<ReportCard> Recent, bool DeviceFlow, int RetainDays, string? Prefill,
-    ReportCard? SelfBadge = null, string BaseUrl = "");
+/// <param name="Resume">The visitor is just back from approving on GitHub: the page starts the trace they had asked for.</param>
+public sealed record HomeViewModel(List<ReportCard> Recent, ApprovalKind Approval, int RetainDays, string? Prefill,
+    ReportCard? SelfBadge = null, string BaseUrl = "", bool Resume = false);
 
 public sealed record ErrorViewModel(int Status, string Title, string Message);
 
 public sealed class HomeController : Controller
 {
     private readonly ReportStore _store;
-    private readonly GitHubDeviceFlow _device;
+    private readonly GitHubOptions _github;
+    private readonly GitHubGrants _grants;
 
-    public HomeController(ReportStore store, GitHubDeviceFlow device)
+    public HomeController(ReportStore store, IOptions<GitHubOptions> github, GitHubGrants grants)
     {
         _store = store;
-        _device = device;
+        _github = github.Value;
+        _grants = grants;
     }
 
     /// <summary>
@@ -28,9 +32,15 @@ public sealed class HomeController : Controller
     public const string SelfRepoKey = "github/ir-dev/ark-repo-tracer";
 
     [HttpGet("/")]
-    public IActionResult Index(string? repo) =>
-        View(new HomeViewModel(_store.RecentPublic(8), _device.Enabled, _store.RetainDays, repo is { Length: <= 2000 } ? repo : null,
-            _store.Badge(SelfRepoKey), $"{Request.Scheme}://{Request.Host}"));
+    public IActionResult Index(string? repo)
+    {
+        // Back from approving on GitHub for a trace: the repository is the one that was asked about before leaving.
+        var resume = _grants.TakeResume(GitHubCookies.Read(Request, GitHubCookies.Grant)) is { Purpose: Purpose.Trace } back ? back : null;
+        if (resume is not null) Response.Headers.CacheControl = "no-store";
+        return View(new HomeViewModel(_store.RecentPublic(8), _github.Approval, _store.RetainDays,
+            resume?.Input ?? (repo is { Length: <= 2000 } ? repo : null), _store.Badge(SelfRepoKey), $"{Request.Scheme}://{Request.Host}",
+            Resume: resume is not null));
+    }
 
     /// <summary>The rule book behind the AI contribution section, rendered straight from AiContributionService.</summary>
     [HttpGet("/method/ai")]
