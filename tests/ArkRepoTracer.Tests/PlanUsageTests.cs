@@ -261,7 +261,13 @@ public class PlanUsageTests
 
         Assert.Equal("ready", outcome.Status);
         var look = outcome.Snapshot!;
-        Assert.All(look.Asks, a => Assert.Equal(AskState.Got, a.State));
+        Assert.All(look.Asks.Where(a => a.Key != "packages"), a => Assert.Equal(AskState.Got, a.State));
+        // "repo, user" carries no read:packages: the packages are locked, and never asked for.
+        var packages = look.Asks.Single(a => a.Key == "packages");
+        Assert.Equal((AskState.Locked, "read:packages"), (packages.State, packages.Needs));
+        Assert.False(github.Asked("/users/acme/packages"));
+        Assert.Null(look.Packages);
+        Assert.Equal("classic", look.TokenKind);
         Assert.Same(GitHubPlans.Pro, look.Plan!.Plan);
         Assert.Equal(3, look.Billing!.Lines.Count);
         Assert.Equal(5L * 1024 * 1024 * 1024, look.Cache!.Bytes);

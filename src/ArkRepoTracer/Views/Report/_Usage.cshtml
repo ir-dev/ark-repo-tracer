@@ -1,4 +1,5 @@
 @model ReportViewModel
+@inject UsageLexicon Lexicon
 @* Plan and usage, beside the report and never part of it, nor of its ARK score. The browser that read them (with access
    lent, or without) sees its own look for a few minutes; everyone else, and that browser later, sees why they are not
    available and who could show them. Kept out of print, the downloads and the fix plan: they are not the report. *@
@@ -12,11 +13,12 @@
     var lockedAccount = u is not null && u.Account.Any(g => g.Tone == Tone.Locked);
     var isOrg = s?.Facts.OwnerIsOrg;
     var whose = isOrg == true ? $"the organization @{owner}" : $"@{owner}";
-    var whoCanShow = isOrg == true
-        ? $"an owner or billing manager of @{owner}"
-        : $"@{owner} themselves";
+    // Without a look, whether the owner is an organization is not known here: the wording says who, either way.
+    var whoCanShow = IntakeController.WhoCanShow(owner, isOrg);
     var access = new AccessPanelModel(Purpose.Usage, Model.Approval, Open: false, OwnerIsOrg: isOrg, Owner: s?.Facts.Owner ?? owner,
         Repo: s?.Facts.FullName ?? r.Repo.Name, Title: s is { Lent: true } ? "Read again with more access" : "Lend read access for one look", GitHub: true);
+    // The lexicon's problems, held against the look, for this browser only: like the look, never part of the report.
+    var findings = u is null ? null : UsageFindings.Evaluate(u, Lexicon);
 }
 <section class="section" id="usage">
     <header>
@@ -82,6 +84,31 @@
                     <partial name="~/Views/Usage/_Gauge.cshtml" model="g" />
                 }
             </div>
+
+            @if (findings is { Available: true } fs)
+            {
+                <h3 style="margin-top:18px">What the facts point at</h3>
+                @if (fs.Findings.Count == 0)
+                {
+                    <p class="muted small" style="margin-top:6px">Nothing measured points at a problem of the usage lexicon@(fs.NotRead.Count > 0 ? $"; {Fmt.Count(fs.NotRead.Count, "check")} could not be read without more access" : "").</p>
+                }
+                else
+                {
+                    <ul class="plain-list findings-brief" style="margin-top:8px">
+                        @foreach (var f in fs.Findings.Take(3))
+                        {
+                            var best = f.Resolutions.FirstOrDefault(x => x.Fits && x.Applies is null) ?? f.Resolutions.FirstOrDefault();
+                            <li>
+                                <span class="chip @(f.Tone == Tone.Bad ? "bad" : "warn")">@(f.Tone == Tone.Bad ? "Act on it" : "Watch")</span>
+                                <a href="~/usage/@s.Id#finding-@f.Problem.Id"><b>@f.Problem.Title</b></a>
+                                @if (f.Evidence.FirstOrDefault() is { } e) { <small class="muted">@e.Text</small> }
+                                @if (best is not null) { <small>First thing to try: @best.Resolution.Title.</small> }
+                            </li>
+                        }
+                    </ul>
+                    <p class="small" style="margin-top:8px"><a href="~/usage/@s.Id#findings">@(fs.Findings.Count > 3 ? $"All {fs.Findings.Count} findings" : "The findings"), with every resolution and its commands</a></p>
+                }
+            }
 
             <p class="actions" style="margin-top:16px">
                 <a class="btn quiet small" href="~/usage/@s.Id">Everything on its own page: the plans side by side, the limits, the bill line by line</a>

@@ -175,6 +175,15 @@ button.chip:hover { background: var(--accent-soft); }
 .access .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
 /* One panel for both roads: a part marked data-when shows only for the purpose the panel is open for. */
 .access[data-purpose="trace"] [data-when="usage"], .access[data-purpose="usage"] [data-when="trace"] { display: none; }
+/* Which report: two ways side by side, each with what it shows and the button that takes it. (Not .path: that is
+   the report's monospace file path.) */
+.choice { margin-top: 16px; }
+.choice h2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.choice .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.choice .way { display: flex; flex-direction: column; gap: 8px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); min-width: 0; }
+.choice .way .promise { margin: 4px 0 0; flex: 1; align-content: start; }
+.choice .way .btn { align-self: flex-start; margin-top: 6px; }
+@media (max-width: 640px) { .choice .ways { grid-template-columns: minmax(0, 1fr); } }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; margin: 16px 0; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .device-code { font: 800 30px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.12em; padding: 14px 18px; background: var(--soft); border-radius: 12px; display: inline-block; }
@@ -549,3 +558,18 @@ footer.site .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-conte
   details > *:not(summary) { display: block !important; }
   a { color: inherit; text-decoration: none; }
 }
+
+/* ---------- usage findings and the lexicon's resolutions ---------- */
+mark.fill { background: var(--amber-soft); color: var(--amber); border-radius: 4px; padding: 0 3px; font-weight: 600; }
+.findings { margin-top: 12px; }
+.finding .evidence li, .findings-brief li { line-height: 1.5; }
+.findings-brief small { display: block; margin-top: 2px; }
+.finding .recs { margin-top: 8px; }
+.res .rec-body > p.meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmd { margin-top: 14px; }
+.cmd-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14px; }
+.cmd-head .btn { margin-left: auto; }
+.cmd .prompt { margin-top: 8px; max-height: 360px; }
+.cmd.destructive .prompt { border-color: var(--red); border-left-width: 4px; }
+.cmd .caveats { margin-top: 8px; padding: 10px 12px 10px 28px; background: var(--red-soft); border-radius: 10px; }
+.cmd .fill-in { margin-top: 6px; }

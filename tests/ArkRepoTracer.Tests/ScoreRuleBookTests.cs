@@ -138,9 +138,13 @@ public class ScoreRuleBookTests
         var last = ScoreRuleBook.Changelog[^1];
 
         Assert.Equal(ScoreRuleBook.Version, last.Version);
-        Assert.Contains("15 → 10", last.Change);
-        Assert.Contains("away from zero", last.Change);
-        Assert.Contains("not measured", last.Change);
+        Assert.Equal(Enumerable.Range(1, ScoreRuleBook.Version), ScoreRuleBook.Changelog.Select(c => c.Version));
+        Assert.Contains("lent access", last.Change);
+        Assert.Contains("none of which passed or failed", last.Change);
+        var two = ScoreRuleBook.Changelog.Single(c => c.Version == 2);
+        Assert.Contains("15 → 10", two.Change);
+        Assert.Contains("away from zero", two.Change);
+        Assert.Contains("not measured", two.Change);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -303,6 +307,78 @@ public class ScoreRuleBookTests
     [InlineData(RepoProvider.Bitbucket, "Bitbucket Pipelines", null, "runs are read only for repositories on GitHub and GitLab")]
     public void Ci_runs_not_read_say_why_most_specific_first(RepoProvider provider, string system, string? answered, string expected) =>
         Assert.Equal(expected, ReportBuilder.CiUnread(provider, [system], answered));
+
+    [Fact]
+    public void Ci_success_of_a_repository_traced_with_lent_access_does_not_apply_whatever_that_access_could_read()
+    {
+        // Two visitors trace the same private repository: one lends a token that reads the runs, one a token that cannot.
+        var reads = ScoreRuleBook.Score(Clean with { CiLentAccess = true, CiRunsRead = true, CiSuccessPct = 40, FixPct = 40 });
+        var cannot = ScoreRuleBook.Score(Clean with { CiLentAccess = true, CiRunsRead = false, CiRunsNote = "GitHub did not answer when asked for the runs", FixPct = 40 });
+
+        foreach (var card in new[] { reads, cannot })
+        {
+            var rel = Dim(card, "reliability");
+            var outcome = Assert.Single(rel.Rules, o => o.Rule == ScoreRuleBook.CiSuccess.Id);
+            Assert.Equal(ScoreRuleBook.NotApplicable, outcome.State);
+            Assert.Equal(ScoreRuleBook.CiLentAccessReason, outcome.Reason);
+            Assert.Equal(1, rel.Coverage);
+            Assert.DoesNotContain(card.Unmeasured, u => u.Rule == ScoreRuleBook.CiSuccess.Id);
+        }
+        Assert.Equal(Dim(reads, "reliability").RawScore, Dim(cannot, "reliability").RawScore);
+        Assert.Equal(reads.RawOverall, cannot.RawOverall);
+        Assert.Equal(reads.Overall, cannot.Overall);
+        // A public repository's runs, read the same for anyone, are still scored.
+        Assert.Contains(Dim(ScoreRuleBook.Score(Clean with { CiSuccessPct = 40 }), "reliability").Factors, f => f.Rule == ScoreRuleBook.CiSuccess.Id && f.Points == -15);
+    }
+
+    [Theory]
+    [InlineData(0.4951, "49.5%")]
+    [InlineData(0.49999, "49.9%")]
+    [InlineData(0.5, "50%")]
+    [InlineData(0.8515, "85%")]
+    [InlineData(0.9996, "99.9%")]
+    [InlineData(1.0, "100%")]
+    [InlineData(0.2634, "26%")]
+    public void Coverage_is_never_shown_rounded_onto_the_floor_it_is_below(double coverage, string shown) =>
+        Assert.Equal(shown, ScoreRuleBook.CoverageText(coverage));
+
+    [Fact]
+    public void A_dimension_just_below_the_floor_does_not_say_half_its_points_were_read()
+    {
+        // Security with a partial scan of 76 of 240 commits: (49 + 137 × 76 ÷ 240) ÷ 186 ≈ 0.4967, below the 50% floor.
+        var card = ScoreRuleBook.Score(Clean with { SecretScanPartial = true, CommitsScanned = 76 });
+        var sec = Dim(card, "security");
+
+        Assert.True(sec.NotMeasured);
+        Assert.True(sec.Coverage is > 0.495 and < 0.5, sec.Coverage.ToString(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("50%", sec.Summary);
+        Assert.Contains("49.", sec.Summary);
+    }
+
+    [Fact]
+    public void A_size_on_a_footprint_band_edge_shows_one_more_decimal()
+    {
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            var card = ScoreRuleBook.Score(Clean with { PackSizeKb = (long)(5.004 * 1024 * 1024), HistoryOnlyBytes = (long)(50.04 * MiB) });
+            var foot = Dim(card, "footprint");
+
+            var pack = Assert.Single(foot.Factors, f => f.Rule == ScoreRuleBook.PackSize.Id);
+            Assert.Equal(-20, pack.Points);
+            Assert.Equal("5.004 GB", pack.Value);
+            var blobs = Assert.Single(foot.Factors, f => f.Rule == ScoreRuleBook.HistoryOnlyLargeFiles.Id);
+            Assert.Equal(-15, blobs.Points);
+            Assert.Equal("50.04 MB", blobs.Value);
+
+            // Away from an edge, a size reads as before.
+            var heavy = Dim(ScoreRuleBook.Score(Clean with { PackSizeKb = 6L * 1024 * 1024, HistoryOnlyBytes = (long)(600 * MiB) }), "footprint");
+            Assert.Equal("6 GB", heavy.Factors.Single(f => f.Rule == ScoreRuleBook.PackSize.Id).Value);
+            Assert.Equal("600 MB", heavy.Factors.Single(f => f.Rule == ScoreRuleBook.HistoryOnlyLargeFiles.Id).Value);
+        }
+        finally { CultureInfo.CurrentCulture = before; }
+    }
 
     [Fact]
     public void Runs_reported_with_no_ci_configured_do_not_apply()

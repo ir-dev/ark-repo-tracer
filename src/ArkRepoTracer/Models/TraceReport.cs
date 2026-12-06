@@ -183,6 +183,9 @@ public sealed record ScoreInputs
     public bool CiRunsRead { get; init; }
     /// <summary>Why the runs were not read, when they were not: the reason given for "CI success" not being measured.</summary>
     public string? CiRunsNote { get; init; }
+    /// <summary>The runs could be asked for only with the access lent for the trace (a private repository): "CI success"
+    /// does not apply, whatever that access could read, so the score is the same whoever traces it.</summary>
+    public bool CiLentAccess { get; init; }
     public double CiSuccessPct { get; init; }
     public int CiRuns { get; init; }
 
@@ -591,6 +594,10 @@ public sealed class CiSignals
     /// <summary>Why the runs were not read, in a few words (the host answered with none, did not answer, or the CI is
     /// one the tracer does not read). Shown as the reason the "CI success" rule was not measured.</summary>
     public string? Unread { get; set; }
+    /// <summary>The runs were asked for with the access lent for a private repository: shown, never scored. Whether they
+    /// can be read depends on that access (another visitor's token may not read them), and the ARK score reads nothing
+    /// whose measurability depends on a visitor's credential.</summary>
+    public bool LentAccess { get; set; }
     public int Runs { get; set; }
     public double SuccessPct { get; set; }
     public double FailurePct { get; set; }

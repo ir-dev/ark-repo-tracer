@@ -97,6 +97,80 @@ public class IntakeTests
     }
 
     [Fact]
+    public void Only_a_public_github_repository_with_nothing_lent_asks_which_report_before_it_is_traced()
+    {
+        var lent = new RepoCredential(null, Fake.GitHubToken(3));
+
+        Assert.True(AccessPlan.AsksFirst(isPublic: true, lent: null, gitHubLook: true, withoutAccess: false));
+
+        Assert.False(AccessPlan.AsksFirst(isPublic: true, lent: null, gitHubLook: true, withoutAccess: true));   // chosen: not asked again
+        Assert.False(AccessPlan.AsksFirst(isPublic: true, lent, gitHubLook: true, withoutAccess: false));        // access came with the request
+        Assert.False(AccessPlan.AsksFirst(isPublic: false, lent: null, gitHubLook: true, withoutAccess: false)); // private: access is the only way in
+        Assert.False(AccessPlan.AsksFirst(isPublic: true, lent: null, gitHubLook: false, withoutAccess: false)); // public elsewhere: a token adds nothing
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData(" None ")]
+    public void The_report_without_access_takes_nothing_lent_whatever_the_request_carries(string chose)
+    {
+        var embedded = Fake.GitHubToken(4);
+        var request = new StartRequest
+        {
+            Input = $"https://x-access-token:{embedded}@github.com/owner/repo.git", Token = Fake.GitHubToken(3), Username = "someone", Access = chose,
+        };
+
+        var intake = Desk().Open(request, out var error)!;
+
+        Assert.Null(error);
+        Assert.True(intake.WithoutAccess);
+        Assert.Null(intake.Credential);
+        Assert.Equal("none", intake.Mode);
+        Assert.Equal("owner/repo", intake.Repo.Path);
+        Assert.True(intake.Spend());   // nothing to spend
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("token")]
+    [InlineData("nonesuch")]
+    public void Anything_but_none_leaves_the_choice_open(string? chose)
+    {
+        var typed = Fake.GitHubToken(5);
+
+        var plain = Desk().Open(new StartRequest { Input = "owner/repo", Access = chose }, out _)!;
+        var lending = Desk().Open(new StartRequest { Input = "owner/repo", Access = chose, Token = typed }, out _)!;
+
+        Assert.False(plain.WithoutAccess);
+        Assert.Null(plain.Credential);
+        Assert.False(lending.WithoutAccess);
+        Assert.Equal(typed, lending.Credential!.Secret);
+    }
+
+    [Fact]
+    public async Task Choosing_the_report_without_access_leaves_an_approval_unspent()
+    {
+        var flow = Flow(Fake.GitHubToken(11));
+        var handle = await ApprovedAsync(flow);
+
+        var intake = Desk(flow).Open(new StartRequest { Input = "owner/repo", Grant = handle, Access = StartRequest.NoAccess }, out _)!;
+        intake.Spend();
+
+        Assert.Null(intake.Credential);
+        Assert.True(intake.WithoutAccess);
+        Assert.NotNull(flow.PeekGrant(handle));   // still the visitor's, for the enhanced report or nothing
+    }
+
+    [Theory]
+    [InlineData("acme", true, "an owner or billing manager of @acme")]
+    [InlineData("octocat", false, "@octocat themselves")]
+    [InlineData("someone", null, "@someone themselves (for an organization, an owner or billing manager)")]
+    [InlineData(null, null, "the owner themselves (for an organization, an owner or billing manager)")]
+    public void The_choice_names_whose_access_can_show_a_plan_and_a_bill(string? owner, bool? isOrg, string who) =>
+        Assert.Equal(who, Controllers.IntakeController.WhoCanShow(owner, isOrg));
+
+    [Fact]
     public void Text_that_is_not_a_repository_opens_nothing()
     {
         var intake = Desk().Open(new StartRequest { Input = "   ", Purpose = "usage" }, out var error);

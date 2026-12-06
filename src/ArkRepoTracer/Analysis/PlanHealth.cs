@@ -204,7 +204,7 @@ public static class PlanHealth
             if (used is not { } u) { Unmeasured(rule, usedName); if (pace is not null) Unmeasured(pace, usedName); return; }
             if (included is not > 0) { Unmeasured(rule, includedName); if (pace is not null) Unmeasured(pace, includedName); return; }
             var f = u / included.Value;
-            Rate(rule, 100 * f, $"{show(u)} of {show(included.Value)} ({(f * 100).ToString("0", Inv)}%)");
+            Rate(rule, 100 * f, $"{show(u)} of {show(included.Value)} ({Percent(rule, 100 * f)}%)");
             if (pace is null || f <= PlanHealthRuleBook.PaceFromUsed || f >= PlanHealthRuleBook.CloseFrom || x.MonthGone <= PlanHealthRuleBook.PaceFromMonthGone) return;
             Rate(pace, f / x.MonthGone, $"{(f * 100).ToString("0", Inv)}% used with {(x.MonthGone * 100).ToString("0", Inv)}% of the month gone");
         }
@@ -240,6 +240,21 @@ public static class PlanHealth
             _ => $"Plan health: on track{on}.",
         };
         return card;
+    }
+
+    /// <summary>
+    /// A share of an allowance, in percent, as a whole number, except where that would round onto or past a band edge the
+    /// value has not reached: 99.6% of the included amount reads "99.6", never "100" beside a band of 100% or more.
+    /// </summary>
+    internal static string Percent(PlanRule rule, double pct)
+    {
+        bool OnEdge(double shown) => rule.Bands.Any(b => b.Test != BandTest.Otherwise && pct != b.At && (shown == b.At || Math.Sign(shown - b.At) != Math.Sign(pct - b.At)));
+        for (var dp = 0; dp < 3; dp++)
+        {
+            var shown = Math.Round(pct, dp, MidpointRounding.AwayFromZero);
+            if (!OnEdge(shown)) return shown.ToString(dp == 0 ? "0" : "0." + new string('0', dp), Inv);
+        }
+        return pct.ToString("0.000", Inv);
     }
 
     /// <summary>Why an input was not measured: the reason given for it, or for want of a plan, or for want of access.</summary>

@@ -116,7 +116,7 @@
                     <summary>Show the arithmetic</summary>
                     <div class="table-wrap" style="margin-top:8px">
                         <table>
-                            <thead><tr><th>Dimension</th><th class="n">Weight</th><th class="n">Coverage</th><th class="n">Share</th><th class="n">Score</th><th class="n">Cost</th></tr></thead>
+                            <thead><tr><th>Dimension</th><th class="n">Weight</th><th class="n">Coverage</th><th class="n">Effective weight</th><th class="n">Share</th><th class="n">Score</th><th class="n">Cost</th></tr></thead>
                             <tbody>
                                 @for (var i = 0; i < s.Dimensions.Count; i++)
                                 {
@@ -124,14 +124,14 @@
                                     var score = Math.Clamp(d.RawScore, 0, 100);
                                     if (d.Effective <= 0)
                                     {
-                                        <tr><td>@d.Name</td><td class="n">@NominalOf(d)</td><td colspan="4" class="muted">@(d.Weight == 0
+                                        <tr><td>@d.Name</td><td class="n">@NominalOf(d)</td><td colspan="5" class="muted">@(d.Weight == 0
                                             ? $"not counted (fewer than {ScoreRuleBook.MinCodeFiles} source files); its {NominalOf(d)} is shared among the others"
-                                            : $"not measured (only {d.Coverage:0%} of its points could be read); its {NominalOf(d)} is shared among the others")</td></tr>
+                                            : $"not measured (only {ScoreRuleBook.CoverageText(d.Coverage)} of its points could be read); its {NominalOf(d)} is shared among the others")</td></tr>
                                     }
                                     else
                                     {
                                         var share = d.Effective / totalEffective;
-                                        <tr><td>@d.Name</td><td class="n">@d.Weight</td><td class="n">@((d.Coverage * 100).ToString("0", inv))%</td><td class="n">@whole[i]%</td><td class="n">@Two(score)</td><td class="n">@((share * (100 - score)).ToString("0.00", inv))</td></tr>
+                                        <tr><td>@d.Name</td><td class="n">@d.Weight</td><td class="n">@ScoreRuleBook.CoverageText(d.Coverage)</td><td class="n">@d.Effective.ToString("0.###", inv)</td><td class="n">@whole[i]%</td><td class="n">@Two(score)</td><td class="n">@((share * (100 - score)).ToString("0.00", inv))</td></tr>
                                     }
                                 }
                             </tbody>

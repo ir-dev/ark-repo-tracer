@@ -28,13 +28,88 @@ public sealed record PlanFacts(string RawName, GitHubPlans.Plan? Plan, int? Seat
 public sealed record BillLine(string Product, string Sku, string Unit, double Quantity, decimal Gross, decimal Discount, decimal Net,
     double RepoQuantity, decimal RepoGross, decimal RepoNet);
 
-public sealed record BillingFacts(int Year, int Month, IReadOnlyList<BillLine> Lines);
+/// <summary>
+/// One repository's part of one meter this month, from the bill's lines, which name a repository for each SKU.
+/// </summary>
+/// <param name="Repository">As GitHub wrote it (<c>owner/repo</c> or the bare name); null for usage tied to no repository.</param>
+/// <param name="Meter">actions-storage · packages-storage · cache-storage · actions-compute · lfs-storage · lfs-bandwidth · packages-transfer</param>
+/// <param name="Quantity">GB-hours for storage (a GB-month line turned into hours), minutes for compute, GB for data moved.</param>
+public sealed record RepoUsage(string? Repository, string Meter, double Quantity, decimal Gross, decimal Net);
+
+/// <summary>One day's storage on the shared meter, in GB-hours. A day held for 24 hours: divided by 24, it is the GB held that day.</summary>
+public sealed record DayStorage(DateOnly Day, double ActionsGbHours, double PackagesGbHours);
+
+public sealed record BillingFacts(int Year, int Month, IReadOnlyList<BillLine> Lines)
+{
+    /// <summary>Each repository's part of each meter, largest first.</summary>
+    public IReadOnlyList<RepoUsage> ByRepository { get; init; } = [];
+    /// <summary>The shared storage meter day by day, oldest first.</summary>
+    public IReadOnlyList<DayStorage> StorageDays { get; init; } = [];
+}
 
 /// <param name="LimitRead">The limit came from the repository's own setting; otherwise it is GitHub's default.</param>
 public sealed record CacheFacts(long Bytes, int Count, double LimitGb, bool LimitRead);
 
+/// <summary>Artifacts that share a name once the digits in it are set aside (<c>build-1234</c> and <c>build-1240</c> are <c>build-#</c>).</summary>
+/// <param name="NewestUpload">The newest upload of the pattern among those read, live or expired.</param>
+public sealed record ArtifactGroup(string Pattern, int Live, long LiveBytes, int Expired, DateTimeOffset? NewestUpload, DateTimeOffset? NextExpiry);
+
 /// <param name="Read">How many of <paramref name="Total"/> were read (the first pages only).</param>
-public sealed record ArtifactFacts(int Total, int Read, int Live, long LiveBytes, int Expired);
+public sealed record ArtifactFacts(int Total, int Read, int Live, long LiveBytes, int Expired)
+{
+    /// <summary>The artifacts read, by name pattern, most live bytes first.</summary>
+    public IReadOnlyList<ArtifactGroup> Groups { get; init; } = [];
+    /// <summary>Days from upload to expiry, the median of the newest live artifacts: the retention in force.</summary>
+    public double? RetentionDays { get; init; }
+    /// <summary>Bytes uploaded in the last <see cref="PlanUsageService.RecentDays"/> days, among those read.</summary>
+    public long RecentBytes { get; init; }
+    public int RecentCount { get; init; }
+    /// <summary>Every artifact read was that recent, so the window may hold more than was read.</summary>
+    public bool RecentCut { get; init; }
+    /// <summary>Live Docker build records (<c>*.dockerbuild</c>), uploaded by the build action on its own.</summary>
+    public int BuildRecords { get; init; }
+    public int BuildRecordsOlderThan3Days { get; init; }
+    public int BuildRecordsKept90Days { get; init; }
+    /// <summary>Workflow runs among those read, and those that stored near-identical artifacts more than once.</summary>
+    public int RunsRead { get; init; }
+    public int RunsWithDuplicates { get; init; }
+}
+
+/// <summary>What the active versions of one package showed. GitHub gives no size for a version, so none is kept.</summary>
+/// <param name="Read">Versions read: the newest hundred at most.</param>
+/// <param name="Untagged">Container versions whose tag list is empty. Some are children of a multi-platform image, which deleting would break.</param>
+/// <param name="PreReleases">Versions with a suffix after the numbers (1.2.3-ci.4, 1.0-SNAPSHOT). Not counted for containers.</param>
+/// <param name="Last30Days">Versions published in the last 30 days.</param>
+public sealed record PackageVersionFacts(int Read, int Untagged, int OlderThan90Days, int PreReleases, int Last30Days,
+    DateTimeOffset? Newest, DateTimeOffset? Oldest, bool Truncated);
+
+/// <summary>One package of the owner, as GitHub lists it. GitHub's API gives no package or version size.</summary>
+/// <param name="Type">npm · maven · rubygems · docker · nuget · container</param>
+/// <param name="Repository">The repository it is linked to (<c>owner/repo</c>), or null when it is linked to none.</param>
+/// <param name="RepositoryPublic">Whether that repository is public; null when GitHub did not say.</param>
+public sealed record PackageFacts(string Type, string Name, string Visibility, int VersionCount, string? Repository, bool? RepositoryPublic,
+    bool? RepositoryArchived, DateTimeOffset? Created, DateTimeOffset? Updated, string? HtmlUrl, PackageVersionFacts? Versions = null)
+{
+    /// <summary>Not public: private, or internal to an organization. Both are billed.</summary>
+    public bool Private => !Visibility.Equals("public", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The registries whose private storage GitHub bills. Container images (ghcr.io) are free today.</summary>
+    public static readonly IReadOnlySet<string> MeteredTypes = new HashSet<string> { "npm", "maven", "nuget", "rubygems" };
+
+    /// <summary>Private, in a registry whose storage GitHub bills.</summary>
+    public bool Metered => Private && MeteredTypes.Contains(Type);
+
+    public bool IsContainer => Type is "container" or "docker";
+}
+
+/// <param name="Packages">Billed first (private, in a registry GitHub bills), then private, then most versions first.</param>
+/// <param name="TypesFull">Types whose list filled a whole page: there may be more than were read.</param>
+public sealed record PackagesFacts(IReadOnlyList<PackageFacts> Packages, IReadOnlyList<string> TypesRead, IReadOnlyList<string> TypesFull, IReadOnlyList<string> TypesNotRead)
+{
+    public bool AllTypesRead => TypesNotRead.Count == 0;
+    /// <summary>Whether every registry GitHub bills was listed, so "no private billed package" can be said.</summary>
+    public bool MeteredTypesRead => PackageFacts.MeteredTypes.All(TypesRead.Contains);
+}
 
 public sealed record RunDay(int Day, int Runs, double Minutes);
 
@@ -65,11 +140,15 @@ public sealed class UsageSnapshot
     public CacheFacts? Cache { get; init; }
     public ArtifactFacts? Artifacts { get; init; }
     public RunFacts? Runs { get; init; }
+    /// <summary>The owner's packages, when the access lent can read them.</summary>
+    public PackagesFacts? Packages { get; init; }
 
     /// <summary>The lent token's own rate-limit window, as of the last call. Never this host's.</summary>
     public RateWindow? Rate { get; init; }
     /// <summary>The scopes of a classic token or a one-time approval, as GitHub listed them.</summary>
     public string? Scopes { get; init; }
+    /// <summary>What kind of credential was lent, told from its prefix (never the credential): classic · oauth · fine-grained · app · other. Null without one.</summary>
+    public string? TokenKind { get; init; }
     public string? TokenExpires { get; init; }
 
     public bool Lent => Access != "none";
@@ -80,22 +159,43 @@ public sealed class UsageSnapshot
 public sealed record UsageOutcome(string Status, string Message, UsageSnapshot? Snapshot = null, bool? OwnerIsOrg = null, string? Owner = null, bool TokenRefused = false);
 
 /// <summary>
-/// Asks GitHub what a repository's owner is on (the plan) and how much of it is used this month, and what the
-/// repository itself takes up. About eight API calls a look, through the same polite gate as everything else (one at
-/// a time, a second apart, none while GitHub asks for room), so a look takes around ten seconds. Every question is
-/// written down with its answer, so the page can say what it saw, what it was refused, and what to grant.
+/// Asks GitHub what a repository's owner is on (the plan) and how much of it is used this month, what the repository
+/// itself takes up, and, with access that can read them, the owner's packages. About eight API calls a look, up to
+/// twenty with packages, through the same polite gate as everything else (one at a time, a second apart, none while
+/// GitHub asks for room), so a look takes ten to twenty seconds. Every question is written down with its answer, so the
+/// page can say what it saw, what it was refused, and what to grant.
 /// </summary>
-public sealed class PlanUsageService
+public sealed partial class PlanUsageService
 {
     /// <summary>How long a visitor's look stands in line for GitHub, per call. Traces in the background share the line.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     /// <summary>Artifacts are listed a hundred at a time; this many pages at most.</summary>
-    private const int ArtifactPages = 2;
+    public const int ArtifactPages = 2;
+
+    /// <summary>
+    /// The registries GitHub lists packages for. The list takes one type per call (package_type is required), so a look
+    /// asks once for each.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PackageTypes = ["npm", "maven", "rubygems", "docker", "nuget", "container"];
+
+    /// <summary>The packages whose versions are read: the first few, billed first, then private, most versions first. One call each.</summary>
+    public const int PackageVersionReads = 5;
+
+    /// <summary>Artifacts uploaded within this many days count as the repository's routine uploads.</summary>
+    public const int RecentDays = 14;
+
+    /// <summary>
+    /// The most calls one look can need: the repository id looked up (1), the repository (1), the plan (1), the bill (1),
+    /// the cache and its limit (2), the artifacts (<see cref="ArtifactPages"/>), the runs (1), one package list per
+    /// registry (6) and the versions of <see cref="PackageVersionReads"/> packages. Twenty, inside <see cref="MaxCalls"/>.
+    /// </summary>
+    public static readonly int WorstCaseCalls = 1 + 1 + 1 + 1 + 2 + ArtifactPages + 1 + PackageTypes.Count + PackageVersionReads;
 
     /// <summary>
     /// The most calls one look makes. It holds api.github.com's one-call-a-second line while it runs, so other
-    /// visitors' traces and looks wait behind it: past this, the rest is shown as not asked.
+    /// visitors' traces and looks wait behind it: past this, the rest is shown as not asked. The packages fit inside it
+    /// as it was (see <see cref="WorstCaseCalls"/>), so it was not raised for them.
     /// </summary>
     public const int MaxCalls = 24;
 
@@ -140,6 +240,7 @@ public sealed class PlanUsageService
         var calls = 0;
         RateWindow? rate = null;
         string? scopes = null, expires = null;
+        var tokenKind = KindOf(credential);
 
         // Once GitHub has said this caller asks too often, the look asks nothing more: the rest is shown as not asked.
         var stopped = false;
@@ -149,7 +250,7 @@ public sealed class PlanUsageService
             if (credential is null && _gate.OwnRemaining("api.github.com") is < Reserve) return new ApiAnswer(ApiAnswer.NotAsked, null);
             var answer = await _api.GitHubAsync(pathAndQuery, credential, ct, Patience);
             if (answer.Status != ApiAnswer.NotAsked) calls++;
-            if (answer.Status == 429 || answer.Status == 403 && answer.Message?.Contains("rate limit", StringComparison.OrdinalIgnoreCase) == true) stopped = true;
+            if (IsRateLimit(answer)) stopped = true;
             // What GitHub says about the token is kept only for a visitor's token, never for this host's own.
             if (credential is not null)
             {
@@ -290,8 +391,8 @@ public sealed class PlanUsageService
         // ---- 5. Artifacts ----
         ArtifactFacts? artifacts = null;
         {
-            int total = 0, read = 0, live = 0, expired = 0;
-            long bytes = 0;
+            int total = 0;
+            var items = new List<ArtifactItem>();
             for (var page = 1; page <= ArtifactPages; page++)
             {
                 using var a = await Call($"/repos/{facts.FullName}/actions/artifacts?per_page=100&page={page}");
@@ -304,15 +405,11 @@ public sealed class PlanUsageService
                 total = (int)(Num(root, "total_count") ?? 0);
                 if (!root.TryGetProperty("artifacts", out var list) || list.ValueKind != JsonValueKind.Array) break;
                 foreach (var item in list.EnumerateArray())
-                {
-                    read++;
-                    if (Bool(item, "expired")) expired++;
-                    else { live++; bytes += (long)(Num(item, "size_in_bytes") ?? 0); }
-                }
+                    if (item.ValueKind == JsonValueKind.Object) items.Add(ReadArtifact(item));
                 if (page == 1) asks.Add(new Ask("artifacts", "Actions artifacts", AskState.Got));
-                if (read >= total || list.GetArrayLength() < 100) break;
+                if (items.Count >= total || list.GetArrayLength() < 100) break;
             }
-            if (asks.Any(x => x is { Key: "artifacts", State: AskState.Got })) artifacts = new ArtifactFacts(total, read, live, bytes, expired);
+            if (asks.Any(x => x is { Key: "artifacts", State: AskState.Got })) artifacts = SumArtifacts(total, items, now);
         }
 
         // ---- 6. Workflow runs this month ----
@@ -326,6 +423,36 @@ public sealed class PlanUsageService
                 asks.Add(new Ask("runs", "Workflow runs this month", AskState.Got));
             }
             else asks.Add(Refusal("runs", "Workflow runs this month", r, NeedsActions, locked: credential is null));
+        }
+
+        // ---- 7. The owner's packages ----
+        // GitHub lists packages only to a classic token or an OAuth approval with read:packages; a fine-grained token
+        // cannot read them at all. Whether the access can is known from what GitHub already said about it, so a call
+        // that could only be refused is never made.
+        PackagesFacts? packages = null;
+        const string PackagesWhat = "The owner's packages";
+        if (credential is null)
+            asks.Add(new Ask("packages", PackagesWhat, AskState.Locked, GitHubAccess.NeedsPackages));
+        else if (tokenKind is "fine-grained" or "app" || tokenKind == "other" && scopes is null)
+            asks.Add(new Ask("packages", PackagesWhat, AskState.NotOffered, Note: tokenKind == "fine-grained"
+                ? "GitHub does not let a fine-grained token read packages. A classic token with read:packages, or the approval on GitHub, reads them."
+                : "GitHub lets only a classic token or the approval on GitHub read packages, and this access is neither."));
+        else if (!ReadsPackages(scopes))
+            asks.Add(new Ask("packages", PackagesWhat, AskState.Locked, "read:packages",
+                scopes is null
+                    ? "GitHub listed no scopes for this access, so the packages were not asked for."
+                    : $"The access lent carries {scopes}, without read:packages, so the packages were not asked for."));
+        else
+        {
+            var (found, ask) = await ReadPackagesAsync(Call, isOrgOwner ? $"/orgs/{owner}" : $"/users/{owner}", facts, now);
+            packages = found;
+            // GitHub lists only the packages the token's account may see: all of them only to the person, or to an
+            // owner of the organization (the only ones it shows the plan to). Otherwise the list says whose view it is.
+            var view = found is null ? null
+                : isOrgOwner ? plan is null ? $"Listed as this token sees them: GitHub lists an organization's private packages only to those given access to them, and only an owner of {owner} is sure to see them all." : null
+                : login is null ? "Listed as this token sees them: GitHub did not say whose token it is, and shows another account's private packages only where it was given access."
+                : !login.Equals(owner, StringComparison.OrdinalIgnoreCase) ? $"Listed as @{login} sees them: GitHub shows another account's private packages only where it was given access." : null;
+            asks.Add(view is null ? ask : ask with { Note = view + (ask.Note is { } n ? " " + n : "") });
         }
 
         _log.LogInformation("Plan and usage read for a GitHub repository in {Calls} calls ({Access} access)", calls, access);
@@ -346,9 +473,11 @@ public sealed class PlanUsageService
             Cache = cache,
             Artifacts = artifacts,
             Runs = runs,
+            Packages = packages,
             Rate = rate,
             Scopes = scopes,
             TokenExpires = expires,
+            TokenKind = tokenKind,
         });
 
         UsageOutcome Busy() => new("blocked", _gate.Resting("api.github.com") is { } until
@@ -375,6 +504,10 @@ public sealed class PlanUsageService
     {
         if (answer.Status == ApiAnswer.NotAsked)
             return new Ask(key, what, AskState.Skipped, Note: "GitHub was busy, or asked this host to wait. Check again in a minute.");
+        // A rate limit is not a refusal: GitHub asked to wait, and the access lent may well have what it needs.
+        if (IsRateLimit(answer))
+            return new Ask(key, what, AskState.Skipped, Note: "GitHub asked to wait (a rate limit), so this was not answered. Try again in a few minutes; the access lent may already be enough." +
+                                                              (answer.Message is { } told ? $" GitHub said: {told}" : ""));
         // Private parts of a public repository: without the visitor's access, a refusal is a lock.
         if (locked && answer.Status is 401 or 403 or 404) return new Ask(key, what, AskState.Locked, needs);
         var said = answer.AcceptedPermissions is { } p ? Permissions(p) : null;
@@ -387,6 +520,10 @@ public sealed class PlanUsageService
             _ => new Ask(key, what, AskState.Skipped, Note: $"GitHub answered {answer.Status}." + (answer.Message is { } msg ? $" {msg}" : "")),
         };
     }
+
+    /// <summary>GitHub's way of asking a caller to wait: 429, or 403 with a message about a (primary or secondary) rate limit.</summary>
+    internal static bool IsRateLimit(ApiAnswer answer) =>
+        answer.Status == 429 || answer.Status == 403 && answer.Message?.Contains("rate limit", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>
     /// GitHub's <c>X-Accepted-GitHub-Permissions</c> in the words of its token page: <c>plan=read</c> becomes
@@ -431,11 +568,15 @@ public sealed class PlanUsageService
 
     /// <summary>
     /// The month's usage report, added up per product and SKU, for the account and for this repository. GitHub
-    /// sends a line per day, SKU and repository; the page needs the totals.
+    /// sends a line per day, SKU and repository; the page needs the totals. The same lines also give each repository's
+    /// part of each meter (which repository holds the storage) and the storage meter day by day.
     /// </summary>
     internal static BillingFacts ReadBilling(JsonElement root, int year, int month, string fullName)
     {
         var lines = new Dictionary<string, BillLine>(StringComparer.OrdinalIgnoreCase);
+        var byRepo = new Dictionary<(string Repo, string Meter), RepoUsage>();
+        var days = new SortedDictionary<DateOnly, (double Actions, double Packages)>();
+        var hoursInMonth = DateTime.DaysInMonth(year, month) * 24.0;
         if (root.TryGetProperty("usageItems", out var items) && items.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in items.EnumerateArray())
@@ -448,7 +589,8 @@ public sealed class PlanUsageService
                 var gross = Money(item, "grossAmount");
                 var discount = Money(item, "discountAmount");
                 var net = Money(item, "netAmount");
-                var mine = RepoMatches(Str(item, "repositoryName"), fullName);
+                var repository = Str(item, "repositoryName");
+                var mine = RepoMatches(repository, fullName);
 
                 var key = $"{product}\n{sku}\n{unit}";
                 var line = lines.TryGetValue(key, out var seen) ? seen : new BillLine(product, sku, unit, 0, 0, 0, 0, 0, 0, 0);
@@ -462,9 +604,44 @@ public sealed class PlanUsageService
                     RepoGross = line.RepoGross + (mine ? gross : 0),
                     RepoNet = line.RepoNet + (mine ? net : 0),
                 };
+
+                if (Meter(line) is not { } meter) continue;
+                // Storage is counted in GB-hours; a line in GB-months is turned into hours of this month first.
+                var amount = UsageReading.Kind(line) == UsageReading.UsageKind.Storage && unit.Contains("month", StringComparison.OrdinalIgnoreCase)
+                    ? quantity * hoursInMonth : quantity;
+                var slot = (repository ?? "", meter);
+                var had = byRepo.TryGetValue(slot, out var r) ? r : new RepoUsage(repository, meter, 0, 0, 0);
+                byRepo[slot] = had with { Quantity = had.Quantity + amount, Gross = had.Gross + gross, Net = had.Net + net };
+
+                if (meter is "actions-storage" or "packages-storage" && Date(item, "date") is { } on)
+                {
+                    var day = DateOnly.FromDateTime(on.UtcDateTime);
+                    var d = days.GetValueOrDefault(day);
+                    days[day] = meter == "actions-storage" ? (d.Actions + amount, d.Packages) : (d.Actions, d.Packages + amount);
+                }
             }
         }
-        return new BillingFacts(year, month, lines.Values.OrderBy(l => l.Product, StringComparer.OrdinalIgnoreCase).ThenByDescending(l => l.Gross).ToList());
+        return new BillingFacts(year, month, lines.Values.OrderBy(l => l.Product, StringComparer.OrdinalIgnoreCase).ThenByDescending(l => l.Gross).ToList())
+        {
+            ByRepository = byRepo.Values.OrderBy(r => r.Meter, StringComparer.Ordinal).ThenByDescending(r => r.Quantity)
+                .ThenBy(r => r.Repository ?? "", StringComparer.OrdinalIgnoreCase).ToList(),
+            StorageDays = days.Select(d => new DayStorage(d.Key, d.Value.Actions, d.Value.Packages)).ToList(),
+        };
+    }
+
+    /// <summary>Which meter a line of the bill counts toward, or null for one no finding reads (Codespaces, Copilot and the rest).</summary>
+    internal static string? Meter(BillLine line)
+    {
+        var kind = UsageReading.Kind(line);
+        if (UsageReading.IsProduct(line, "lfs"))
+            return kind == UsageReading.UsageKind.Storage ? "lfs-storage" : kind == UsageReading.UsageKind.Transfer ? "lfs-bandwidth" : null;
+        if (UsageReading.IsProduct(line, "actions"))
+            return kind == UsageReading.UsageKind.Storage
+                ? line.Sku.Contains("cache", StringComparison.OrdinalIgnoreCase) ? "cache-storage" : "actions-storage"
+                : kind == UsageReading.UsageKind.Compute ? "actions-compute" : null;
+        if (UsageReading.IsProduct(line, "packages"))
+            return kind == UsageReading.UsageKind.Storage ? "packages-storage" : kind == UsageReading.UsageKind.Transfer ? "packages-transfer" : null;
+        return null;
     }
 
     /// <summary>GitHub writes the repository as <c>owner/repo</c> or as the bare name; either matches.</summary>
@@ -501,6 +678,200 @@ public sealed class PlanUsageService
         }
         return new RunFacts(Math.Max(total, read), read, ok, failed, cancelled, other, Math.Round(wall, 1),
             days.OrderBy(d => d.Key).Select(d => new RunDay(d.Key, d.Value.Runs, Math.Round(d.Value.Minutes, 1))).ToList());
+    }
+
+    // ---------- the access lent ----------
+
+    /// <summary>
+    /// What kind of credential this is, from the prefix GitHub gives each kind. Only the kind is kept, never the
+    /// credential. GitHub lists packages to a classic token (ghp_) and to an OAuth approval (gho_), and to nothing else.
+    /// </summary>
+    internal static string? KindOf(RepoCredential? credential) =>
+        credential is null || !credential.TryGetSecret(out var s) ? null
+        : s.StartsWith("github_pat_", StringComparison.Ordinal) ? "fine-grained"
+        : s.StartsWith("ghp_", StringComparison.Ordinal) ? "classic"
+        : s.StartsWith("gho_", StringComparison.Ordinal) ? "oauth"
+        : s.StartsWith("ghu_", StringComparison.Ordinal) || s.StartsWith("ghs_", StringComparison.Ordinal) ? "app"
+        : "other";
+
+    /// <summary>Whether the scopes GitHub listed let the access read packages. write:packages includes reading.</summary>
+    internal static bool ReadsPackages(string? scopes) =>
+        scopes is not null && scopes.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Any(s => s.Equals("read:packages", StringComparison.OrdinalIgnoreCase) || s.Equals("write:packages", StringComparison.OrdinalIgnoreCase));
+
+    // ---------- packages ----------
+
+    /// <summary>
+    /// The owner's packages: one list per registry, then the active versions of the first few. GitHub's API gives no
+    /// size for a package or a version, so none is read and none is made up.
+    /// </summary>
+    /// <param name="call">The look's own way of calling: within its budget, and stopped once GitHub says it asks too often.</param>
+    /// <param name="account"><c>/users/{owner}</c> or <c>/orgs/{owner}</c>.</param>
+    internal static async Task<(PackagesFacts? Facts, Ask Ask)> ReadPackagesAsync(Func<string, Task<ApiAnswer>> call, string account, RepoFacts repo, DateTimeOffset now)
+    {
+        const string What = "The owner's packages";
+        var found = new List<PackageFacts>();
+        List<string> read = [], full = [], unread = [];
+        var busy = false;
+        foreach (var type in PackageTypes)
+        {
+            using var a = await call($"{account}/packages?package_type={type}&per_page=100");
+            if (a.Ok && a.Doc!.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                read.Add(type);
+                var n = 0;
+                foreach (var p in a.Doc.RootElement.EnumerateArray())
+                {
+                    n++;
+                    if (ReadPackage(p, type, repo) is { } package) found.Add(package);
+                }
+                if (n >= 100) full.Add(type);
+                continue;
+            }
+            unread.Add(type);
+            if (a.Status == ApiAnswer.NotAsked) { busy = true; continue; }
+            // Refused before anything was listed: the same refusal would come for every registry, so ask no more. A rate
+            // limit is told as one (Refusal knows it), never as a permission to grant.
+            if (read.Count == 0 && (a.Status is 401 or 403 or 404 || IsRateLimit(a))) return (null, Refusal("packages", What, a, GitHubAccess.NeedsPackages));
+        }
+        if (read.Count == 0)
+            return (null, new Ask("packages", What, AskState.Skipped, Note: busy
+                ? "GitHub was busy, or this look reached its share of calls. Check again in a minute."
+                : "GitHub answered none of the package lists."));
+
+        // Billed first, so the version reads go to what GitHub bills before the free container images, which tend to
+        // have the most versions; then private, then most versions.
+        var ranked = found.OrderByDescending(p => p.Metered).ThenByDescending(p => p.Private).ThenByDescending(p => p.VersionCount)
+            .ThenBy(p => p.Type, StringComparer.Ordinal).ThenBy(p => p.Name, StringComparer.Ordinal).ToList();
+        var asked = 0;
+        for (var i = 0; i < ranked.Count && asked < PackageVersionReads; i++)
+        {
+            var p = ranked[i];
+            if (p.VersionCount <= 0) continue;
+            asked++;
+            // The type is the one asked for, never one taken from an answer; the name is escaped whole ('/' becomes %2F).
+            using var v = await call($"{account}/packages/{p.Type}/{Uri.EscapeDataString(p.Name)}/versions?per_page=100&state=active");
+            if (v.Status == ApiAnswer.NotAsked) break;
+            if (v.Ok && v.Doc!.RootElement.ValueKind == JsonValueKind.Array) ranked[i] = p with { Versions = ReadVersions(v.Doc.RootElement, p, now) };
+        }
+
+        var notes = new List<string>();
+        if (unread.Count > 0) notes.Add($"{read.Count} of {PackageTypes.Count} registries listed; not listed: {string.Join(", ", unread)}.");
+        if (full.Count > 0) notes.Add($"The first 100 of {string.Join(", ", full)} were read; there may be more.");
+        return (new PackagesFacts(ranked, read, full, unread), new Ask("packages", What, AskState.Got, Note: notes.Count > 0 ? string.Join(" ", notes) : null));
+    }
+
+    internal static PackageFacts? ReadPackage(JsonElement p, string type, RepoFacts repo)
+    {
+        if (p.ValueKind != JsonValueKind.Object || Str(p, "name") is not { } name) return null;
+        string? repository = null;
+        bool? isPublic = null, archived = null;
+        if (p.TryGetProperty("repository", out var r) && r.ValueKind == JsonValueKind.Object)
+        {
+            repository = Str(r, "full_name");
+            if (r.TryGetProperty("private", out var priv) && priv.ValueKind is JsonValueKind.True or JsonValueKind.False) isPublic = priv.ValueKind == JsonValueKind.False;
+            else if (repository is not null && repository.Equals(repo.FullName, StringComparison.OrdinalIgnoreCase)) isPublic = !repo.Private;
+            if (r.TryGetProperty("archived", out var arch) && arch.ValueKind is JsonValueKind.True or JsonValueKind.False) archived = arch.ValueKind == JsonValueKind.True;
+        }
+        return new PackageFacts(type, name, Str(p, "visibility") ?? "private", (int)Math.Min(Num(p, "version_count") ?? 0, int.MaxValue),
+            repository, isPublic, archived, Date(p, "created_at"), Date(p, "updated_at"), Str(p, "html_url"));
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^v?\d+(\.\d+)*-")]
+    private static partial System.Text.RegularExpressions.Regex PreRelease();
+
+    internal static PackageVersionFacts ReadVersions(JsonElement list, PackageFacts package, DateTimeOffset now)
+    {
+        int read = 0, untagged = 0, old = 0, pre = 0, recent = 0;
+        DateTimeOffset? newest = null, oldest = null;
+        foreach (var v in list.EnumerateArray())
+        {
+            if (v.ValueKind != JsonValueKind.Object) continue;
+            read++;
+            var created = Date(v, "created_at");
+            if (created is { } c)
+            {
+                if (c < now.AddDays(-Analysis.PlanHealthRuleBook.OldVersionDays)) old++;
+                if (c >= now.AddDays(-30)) recent++;
+                if (newest is null || c > newest) newest = c;
+                if (oldest is null || c < oldest) oldest = c;
+            }
+            if (package.IsContainer)
+            {
+                if (Tags(v) is { } tags && tags == 0) untagged++;
+            }
+            else if (Str(v, "name") is { } name && PreRelease().IsMatch(name)) pre++;
+        }
+        return new PackageVersionFacts(read, untagged, old, pre, recent, newest, oldest, package.VersionCount > read);
+    }
+
+    /// <summary>How many tags a container version carries, or null when GitHub did not say.</summary>
+    private static int? Tags(JsonElement version)
+    {
+        if (!version.TryGetProperty("metadata", out var m) || m.ValueKind != JsonValueKind.Object) return null;
+        foreach (var (kind, field) in new[] { ("container", "tags"), ("docker", "tags"), ("docker", "tag") })
+            if (m.TryGetProperty(kind, out var k) && k.ValueKind == JsonValueKind.Object && k.TryGetProperty(field, out var t) && t.ValueKind == JsonValueKind.Array)
+                return t.GetArrayLength();
+        return null;
+    }
+
+    // ---------- artifacts ----------
+
+    private sealed record ArtifactItem(string Name, long Bytes, bool Expired, DateTimeOffset? Created, DateTimeOffset? Expires, long? Run);
+
+    private static ArtifactItem ReadArtifact(JsonElement item) => new(
+        Str(item, "name") ?? "",
+        (long)(Num(item, "size_in_bytes") ?? 0),
+        Bool(item, "expired"),
+        Date(item, "created_at"),
+        Date(item, "expires_at"),
+        item.TryGetProperty("workflow_run", out var run) && run.ValueKind == JsonValueKind.Object && Num(run, "id") is { } id ? (long)id : null);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\d+")]
+    private static partial System.Text.RegularExpressions.Regex Digits();
+
+    /// <summary>An artifact's name with its digits set aside, so a workflow's uploads group together.</summary>
+    internal static string Pattern(string name) => Digits().Replace(name, "#");
+
+    /// <summary>The artifacts read, added up: in all, by name pattern, how long they are kept, and what came in lately.</summary>
+    private static ArtifactFacts SumArtifacts(int total, List<ArtifactItem> items, DateTimeOffset now)
+    {
+        var live = items.Where(a => !a.Expired).ToList();
+        var groups = items.GroupBy(a => Pattern(a.Name), StringComparer.Ordinal)
+            .Select(g => new ArtifactGroup(g.Key, g.Count(a => !a.Expired), g.Where(a => !a.Expired).Sum(a => a.Bytes), g.Count(a => a.Expired),
+                g.Max(a => a.Created), g.Where(a => !a.Expired).Min(a => a.Expires)))
+            .Where(g => g.Live > 0 || g.Expired > 0)
+            .OrderByDescending(g => g.LiveBytes).ThenBy(g => g.Pattern, StringComparer.Ordinal).ToList();
+
+        static double? Days(ArtifactItem a) => a.Created is { } c && a.Expires is { } e && e > c ? (e - c).TotalDays : null;
+        var kept = live.OrderByDescending(a => a.Created).Select(Days).OfType<double>().Take(20).Order().ToList();
+        double? retention = kept.Count == 0 ? null : kept.Count % 2 == 1 ? kept[kept.Count / 2] : (kept[kept.Count / 2 - 1] + kept[kept.Count / 2]) / 2;
+
+        var since = now.AddDays(-RecentDays);
+        var recent = items.Where(a => a.Created >= since).ToList();
+        var records = live.Where(a => a.Name.EndsWith(".dockerbuild", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        // The same output stored twice in one run: two artifacts of one run within 1% of each other's size, a megabyte or more.
+        var runs = items.Where(a => a.Run is not null).GroupBy(a => a.Run!.Value).ToList();
+        var doubled = runs.Count(g =>
+        {
+            var sizes = g.Select(a => a.Bytes).Where(b => b >= 1024 * 1024).Order().ToList();
+            return sizes.Zip(sizes.Skip(1)).Any(p => p.Second - p.First <= p.Second / 100);
+        });
+
+        return new ArtifactFacts(Math.Max(total, items.Count), items.Count, live.Count, live.Sum(a => a.Bytes), items.Count - live.Count)
+        {
+            Groups = groups,
+            RetentionDays = retention is { } r ? Math.Round(r, 1) : null,
+            RecentBytes = recent.Sum(a => a.Bytes),
+            RecentCount = recent.Count,
+            RecentCut = items.Count > 0 && items.Count < total && recent.Count == items.Count,
+            BuildRecords = records.Count,
+            BuildRecordsOlderThan3Days = records.Count(a => a.Created < now.AddDays(-3)),
+            BuildRecordsKept90Days = records.Count(a => Days(a) >= 89.5),
+            RunsRead = runs.Count,
+            RunsWithDuplicates = doubled,
+        };
     }
 
     private static string NewKey() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();

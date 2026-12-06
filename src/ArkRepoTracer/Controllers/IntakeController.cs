@@ -40,11 +40,13 @@ public sealed class IntakeController : Controller
     private readonly UsageLookRunner _runner;
     private readonly TracerOptions _options;
     private readonly ILogger<IntakeController> _log;
+    private readonly ProviderClient _api;
 
     public IntakeController(RepoIntake intake, AccessProbeService probe, TraceCoordinator coordinator, GitHubGrants grants,
         IOptions<GitHubOptions> github, ReportStore store, TraceRegistry registry, PlanUsageService usage, UsageLooks looks,
-        UsageLookRunner runner, IOptions<TracerOptions> options, ILogger<IntakeController> log)
+        UsageLookRunner runner, IOptions<TracerOptions> options, ILogger<IntakeController> log, ProviderClient api)
     {
+        _api = api;
         _intake = intake;
         _probe = probe;
         _coordinator = coordinator;
@@ -93,7 +95,8 @@ public sealed class IntakeController : Controller
 
     /// <summary>
     /// The common steps, then a trace (or a look on its own). Either way, the answer has one shape: <c>go</c> with the
-    /// page to open, <c>auth</c> with what to lend, or a refusal (<c>invalid</c>, <c>unsupported</c>, <c>blocked</c>, <c>busy</c>).
+    /// page to open, <c>choose</c> with the two reports a public GitHub repository can have, <c>auth</c> with what to
+    /// lend, or a refusal (<c>invalid</c>, <c>unsupported</c>, <c>blocked</c>, <c>busy</c>).
     /// </summary>
     [HttpPost("/intake/start"), ValidateAntiForgeryToken, EnableRateLimiting("probe")]
     public async Task<IActionResult> Start([FromForm] StartRequest request, CancellationToken ct)
@@ -130,6 +133,11 @@ public sealed class IntakeController : Controller
     /// beside it. Access is always checked without a credential first, so a token is never given to git for a
     /// repository that is public; for a public GitHub repository the access lent reads the owner's plan, bill and
     /// packages on api.github.com, and nothing else, and is gone when that look ends, seconds later.
+    /// <para>
+    /// Before anything is traced the visitor knows which way they are going. A private repository asks for access.
+    /// A public GitHub repository that came with nothing lent asks which report: the one anyone may have, now, or the
+    /// one with the owner's plan, usage and packages, for access lent once (<see cref="AccessPlan.AsksFirst"/>).
+    /// </para>
     /// </summary>
     private async Task<IActionResult> TraceAsync(Intake intake, CancellationToken ct)
     {
@@ -154,6 +162,25 @@ public sealed class IntakeController : Controller
                 return await AuthAsync(repo, probe.State == AccessState.AuthFailed ? "That credential was not accepted" : $"{repo.DisplayName} needs your permission",
                     "needs access", probe.Message, ct);
             }
+
+            // Public, on GitHub, nothing lent and nothing chosen yet: two reports are possible, so the visitor is asked
+            // which one before anything is traced. Nothing is spent, queued or written down for the question: the
+            // host's record starts with a trace. The answer carries what the access panel needs, should they lend.
+            if (AccessPlan.AsksFirst(isPublic, lent, PlanUsageService.Supports(repo), intake.WithoutAccess))
+                return await AccessAnswerAsync("choose", repo, "Lend GitHub access for the enhanced report", "public",
+                    $"{repo.DisplayName} is public, so git needs nothing: the access is used only on api.github.com, for the owner's plan, usage and packages.",
+                    ct, note: probe.Message);
+
+            // The enhanced report, asked for with a typed token: GitHub is asked once, with it, whether it knows the
+            // token, before anything is traced or spent. A token it refuses (mistyped, cut short, expired, revoked) keeps
+            // the visitor at the access panel instead of turning quietly into the standard report. It is one call on
+            // api.github.com before the look, not one of the look's own (the look's count and its list of questions do
+            // not include it; the access panel says "one more"); git still gets nothing for a public repository.
+            // Anything short of a plain refusal lets the trace go ahead, and the look tells the rest.
+            if (isPublic && intake.Mode == "token" && lent is not null && PlanUsageService.Supports(repo) && await GitHubRefusesAsync(repo, lent, ct))
+                return await AuthAsync(repo, "GitHub did not accept that token", "not accepted",
+                    "It may be mistyped or cut short, or it has expired or been revoked. Copy the whole token again (it starts with github_pat_ or ghp_)" +
+                    (_github.Approval != ApprovalKind.None ? ", approve on GitHub instead," : "") + " or trace without access.", ct);
 
             // The repository can be read: from here on the access is used, and one approval pays for one trace.
             if (!intake.Spend()) return Stop("blocked", AlreadyUsed);
@@ -263,11 +290,31 @@ public sealed class IntakeController : Controller
     }
 
     /// <summary>
+    /// Whether GitHub refuses <paramref name="credential"/> outright (401) when asked, with it, about a repository it
+    /// shows anyone. Busy, slow or any other answer is not a refusal: the trace goes ahead and the look says the rest.
+    /// Nothing GitHub answers is kept.
+    /// </summary>
+    private async Task<bool> GitHubRefusesAsync(RepoRef repo, RepoCredential credential, CancellationToken ct)
+    {
+        using var answer = await _api.GitHubAsync($"/repos/{repo.Path}", credential, ct, TimeSpan.FromSeconds(20));
+        return answer.Status == 401;
+    }
+
+    /// <summary>
     /// The answer that asks for access. For a GitHub.com repository it offers the one access that reads everything,
     /// with GitHub's own token forms filled in for the owner; for any other host, that host's read-only token.
     /// </summary>
-    private async Task<JsonResult> AuthAsync(RepoRef repo, string title, string chip, string message, CancellationToken ct,
-        bool? ownerIsOrg = null, string? owner = null)
+    private Task<JsonResult> AuthAsync(RepoRef repo, string title, string chip, string message, CancellationToken ct,
+        bool? ownerIsOrg = null, string? owner = null) =>
+        AccessAnswerAsync("auth", repo, title, chip, message, ct, ownerIsOrg, owner);
+
+    /// <summary>
+    /// An answer that opens the access panel, now (<c>auth</c>) or once the visitor picks the report that needs it
+    /// (<c>choose</c>, with <paramref name="note"/> saying what the check found). Both carry the same panel: title and
+    /// message, the token forms filled in for the owner, and who could show the plan and bill.
+    /// </summary>
+    private async Task<JsonResult> AccessAnswerAsync(string status, RepoRef repo, string title, string chip, string message,
+        CancellationToken ct, bool? ownerIsOrg = null, string? owner = null, string? note = null)
     {
         var github = PlanUsageService.Supports(repo);
         owner ??= github ? repo.Path.Split('/')[0] : null;
@@ -275,18 +322,35 @@ public sealed class IntakeController : Controller
         if (github && ownerIsOrg is null && owner is { Length: > 0 }) ownerIsOrg = await _usage.OwnerIsOrgAsync(owner, ct);
         return Json(new
         {
-            status = "auth",
+            status,
             title,
             chip,
             message,
+            note,
             repo = repo.DisplayName,
             approve = _github.Approval != ApprovalKind.None && repo.Provider == RepoProvider.GitHub,
             github,
             owner,
             org = ownerIsOrg,
+            who = github ? WhoCanShow(owner, ownerIsOrg) : null,
             links = github ? GitHubAccess.Links(owner, DateTimeOffset.UtcNow) : null,
             help = TokenHelp(repo),
         });
+    }
+
+    /// <summary>
+    /// Whose access can show an owner's plan and bill: GitHub shows them to the account itself and, for an
+    /// organization, to its owners and billing managers, to nobody else.
+    /// </summary>
+    internal static string WhoCanShow(string? owner, bool? ownerIsOrg)
+    {
+        var at = owner is { Length: > 0 } ? "@" + owner : "the owner";
+        return ownerIsOrg switch
+        {
+            true => $"an owner or billing manager of {at}",
+            false => at + " themselves",
+            null => $"{at} themselves (for an organization, an owner or billing manager)",
+        };
     }
 
     private static object TokenHelp(RepoRef repo) => repo.Provider switch

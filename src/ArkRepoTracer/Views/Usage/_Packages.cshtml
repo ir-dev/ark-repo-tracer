@@ -1,0 +1,102 @@
+@model UsageReading
+@using ArkRepoTracer.Analysis
+@* The owner's packages, as GitHub lists them to the access lent: every registry, billed first, then private, then by versions.
+   GitHub's API gives no size for a package or a version, so none is made up here; an estimate is shown only where the
+   bill measured the repository's Packages storage. In memory for this page only: never stored, logged or reported. *@
+@{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var s = Model.Snapshot;
+    var p = s.Packages;
+    var ask = Model.PackagesAsk;
+    var c = Model.PackageCounts;
+    string Gb(double v) => (v >= 10 ? v.ToString("0", inv) : v >= 1 ? v.ToString("0.#", inv) : v.ToString("0.###", inv)) + " GB";
+    // The private packages whose versions were read: the line under the figures counts only those, as Plan health does.
+    var mineRead = p?.Packages.Where(x => x.Private && x.Versions is not null).ToList() ?? [];
+    var readParts = new List<string>();
+    if (mineRead.Any(x => x.IsContainer)) readParts.Add(Fmt.Count(mineRead.Where(x => x.IsContainer).Sum(x => x.Versions!.Untagged), "untagged container version"));
+    if (mineRead.Count > 0) readParts.Add($"{Fmt.Count(mineRead.Sum(x => x.Versions!.OlderThan90Days), "version")} older than {PlanHealthRuleBook.OldVersionDays} days");
+    var hidden = Model.PackagesHidden;
+}
+<section class="section" id="packages">
+    <header>
+        <h2>Packages</h2>
+        <p>The packages of <b>@@@s.Facts.Owner</b> in every registry GitHub hosts, those GitHub bills first (private npm, Maven, NuGet and RubyGems), then the other private ones, then by versions.
+            Private npm, Maven, NuGet and RubyGems packages share the storage meter with Actions artifacts; container images on ghcr.io are free today, and public packages always are.
+            GitHub's API gives no size for a package or a version, so none is made up here: an estimate appears only where the bill measured the repository's Packages storage.</p>
+    </header>
+
+    @if (p is null)
+    {
+        <div class="note plain">
+            @(ask?.State == AskState.Locked ? UsageIcons.Lock : UsageIcons.None)
+            <div>
+                <p><b>The packages were not read: @((Model.PackagesReason ?? "not asked for").TrimEnd('.')).</b></p>
+                @if (ask?.Note is { } note && note != Model.PackagesReason) { <p>@note</p> }
+                @if (ask?.State is AskState.Locked or AskState.NotOffered or AskState.Refused)
+                {
+                    <p class="muted small">Without them, which packages take up the storage, their versions, and what could go stay unknown, and so does whether Packages are the half of the meter to blame. None of it is taken as fine.</p>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="card flat">
+            <div class="kpis four">
+                <div class="kpi"><b>@Fmt.N(p.Packages.Count)</b><span>Packages listed</span><em>@p.TypesRead.Count of @PlanUsageService.PackageTypes.Count registries read</em></div>
+                @* None private is good news only where the list is the owner's own view and every registry was listed. *@
+                <div class="kpi @(c.Private is null ? "" : c.Private > 0 ? "warn" : hidden is null ? "good" : "")"><b>@(c.Private is { } priv ? Fmt.N(priv) : "—")</b><span>Private or internal</span><em>@Fmt.N(p.Packages.Count(x => x.Metered)) in a billed registry@(hidden is null ? "" : ", as this token sees them (see below)")</em></div>
+                <div class="kpi"><b>@(c.Versions is { } vs ? Fmt.N(vs) : "—")</b><span>Versions of the private ones</span></div>
+                <div class="kpi @(c.LinkedToPublic > 0 ? "warn" : "")"><b>@(c.LinkedToPublic is { } lp ? Fmt.N(lp) : "—")</b><span>Private, of a public repository</span><em>made public, free to store</em></div>
+            </div>
+            @if (readParts.Count > 0)
+            {
+                <p class="small" style="margin-top:12px">Among the private packages' versions read (versions are read for the first @PlanUsageService.PackageVersionReads packages of the ranking): @string.Join(", ", readParts).</p>
+            }
+
+            @if (p.Packages.Count == 0)
+            {
+                <p class="empty">No packages in the registries read.</p>
+            }
+            else
+            {
+                <div class="table-wrap" style="margin-top:12px">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th data-sort="s">Package</th><th data-sort="s">Registry</th><th data-sort="s">Visibility</th><th data-sort="s">Repository</th>
+                                <th class="n" data-sort="n">Versions</th><th class="n" data-sort="n">Untagged</th><th class="n" data-sort="n">Older than @PlanHealthRuleBook.OldVersionDays days</th>
+                                <th data-sort="s">Newest version</th><th class="n" data-sort="n">Size</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var x in p.Packages)
+                            {
+                                var est = Model.EstimateGb(x);
+                                var v = x.Versions;
+                                <tr>
+                                    <td>@if (x.HtmlUrl is { } url && url.StartsWith("https://github.com/", StringComparison.Ordinal)) {<a href="@url" target="_blank" rel="noopener noreferrer">@x.Name</a>} else {@x.Name}</td>
+                                    <td><code>@x.Type</code>@if (!x.Metered && x.Private && x.IsContainer) {<small class="muted"> free today</small>}</td>
+                                    <td><span class="chip @(x.Private ? (x.RepositoryPublic == true ? "warn" : "plum") : "")">@x.Visibility</span></td>
+                                    <td>@(x.Repository ?? "—")@if (x.RepositoryPublic == true) {<small class="muted"> public</small>}@if (x.RepositoryArchived == true) {<small class="muted"> archived</small>}</td>
+                                    <td class="n" data-v="@x.VersionCount">@Fmt.N(x.VersionCount)@if (v is { Truncated: true }) {<small class="muted"> (@v.Read read)</small>}</td>
+                                    <td class="n" data-v="@(v?.Untagged ?? -1)">@(v is null || !x.IsContainer ? "—" : Fmt.N(v.Untagged))</td>
+                                    <td class="n" data-v="@(v?.OlderThan90Days ?? -1)">@(v is null ? "—" : Fmt.N(v.OlderThan90Days))</td>
+                                    <td data-v="@(v?.Newest?.ToString("o", inv) ?? x.Updated?.ToString("o", inv) ?? "")">@Fmt.Date(v?.Newest ?? x.Updated)</td>
+                                    <td class="n" data-v="@(est?.ToString(inv) ?? "-1")">@(est is { } e ? $"≈ {Gb(e)} (estimate)" : !x.Metered ? "free" : "GitHub gives none")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <p class="muted small" style="margin-top:12px">
+                Registries read: @(p.TypesRead.Count > 0 ? string.Join(", ", p.TypesRead) : "none").
+                @if (p.TypesNotRead.Count > 0) { <text>Not read: @string.Join(", ", p.TypesNotRead).</text> }
+                @if (p.TypesFull.Count > 0) { <text>The list of @string.Join(", ", p.TypesFull) filled a page of 100, so there may be more.</text> }
+                Versions are read for the first @PlanUsageService.PackageVersionReads packages with any, active versions only, up to 100 each.
+                @if (ask?.Note is { } n) { <text>@n</text> }
+            </p>
+        </div>
+    }
+</section>

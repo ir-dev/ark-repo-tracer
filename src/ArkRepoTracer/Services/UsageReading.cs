@@ -91,7 +91,135 @@ public sealed class UsageReading
         Token = BuildToken();
     }
 
-    private double HoursGone => Math.Max(1, (Snapshot.At.ToUniversalTime() - MonthStart).TotalHours);
+    /// <summary>Hours of the billing month gone when the look was taken (at least one).</summary>
+    public double HoursGone => Math.Max(1, (Snapshot.At.ToUniversalTime() - MonthStart).TotalHours);
+
+    /// <summary>Hours in this calendar month, UTC: what GitHub divides a month's GB-hours by.</summary>
+    public double HoursInMonth => (MonthEnd - MonthStart).TotalHours;
+
+    // ---------- which repository holds the storage ----------
+
+    /// <summary>One repository's part of the shared storage this month, as averages so far, in GB.</summary>
+    /// <param name="Repository">As the bill names it; null for packages linked to no repository.</param>
+    /// <param name="Share">Its part of the whole meter, 0 to 1.</param>
+    /// <param name="IsThis">The repository this look is about.</param>
+    public sealed record RepoStorage(string? Repository, double ActionsGb, double PackagesGb, double ActionsGbHours, double PackagesGbHours, double Share, bool IsThis)
+    {
+        public double TotalGb => ActionsGb + PackagesGb;
+    }
+
+    /// <summary>
+    /// Actions and Packages storage this month by repository, from the bill's lines (GB-hours, averaged over the hours
+    /// gone, as the meter is). Empty without the bill.
+    /// </summary>
+    public IReadOnlyList<RepoStorage> StorageByRepository => _storage ??= BuildStorage();
+    private IReadOnlyList<RepoStorage>? _storage;
+
+    private IReadOnlyList<RepoStorage> BuildStorage()
+    {
+        var rows = Snapshot.Billing?.ByRepository.Where(r => r.Meter is "actions-storage" or "packages-storage").ToList() ?? [];
+        var total = rows.Sum(r => r.Quantity);
+        return rows.GroupBy(r => r.Repository ?? "", StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var actions = g.Where(r => r.Meter == "actions-storage").Sum(r => r.Quantity);
+                var packages = g.Where(r => r.Meter == "packages-storage").Sum(r => r.Quantity);
+                var name = g.Key.Length == 0 ? null : g.First().Repository;
+                return new RepoStorage(name, actions / HoursGone, packages / HoursGone, actions, packages, total > 0 ? (actions + packages) / total : 0,
+                    PlanUsageService.RepoMatches(name, Snapshot.Facts.FullName));
+            })
+            .OrderByDescending(r => r.ActionsGbHours + r.PackagesGbHours).ThenBy(r => r.Repository ?? "~", StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// The GB held on the shared meter on the latest whole day the bill shows (a day's GB-hours over 24), for Actions
+    /// artifacts and for Packages. Today is never taken: it is still accruing, and its GB-hours over 24 would understate
+    /// what is held. Null without the bill or without a whole day in it (on the first UTC day of a month).
+    /// </summary>
+    public (DateOnly Day, double ActionsGb, double PackagesGb)? HeldNow
+    {
+        get
+        {
+            var days = Snapshot.Billing?.StorageDays ?? [];
+            var today = DateOnly.FromDateTime(Snapshot.At.UtcDateTime);
+            var day = days.LastOrDefault(d => d.Day < today);
+            return day is null ? null : (day.Day, day.ActionsGbHours / 24, day.PackagesGbHours / 24);
+        }
+    }
+
+    // ---------- packages ----------
+
+    public Ask? PackagesAsk => Snapshot.Asks.FirstOrDefault(a => a.Key == "packages");
+
+    /// <summary>
+    /// Why the package list may leave out some of the owner's private packages; null when it is the owner's own view,
+    /// or when no list was read. GitHub lists only the packages the token's account may see: all of a person's to that
+    /// person, all of an organization's to its owners. An organization's plan, which GitHub shows only to its owners,
+    /// tells an owner's token. Until then, "none of these" in the list is not taken to mean none exists.
+    /// </summary>
+    public string? PackagesHidden
+    {
+        get
+        {
+            var s = Snapshot;
+            if (s.Packages is null) return null;
+            if (IsOrg)
+                return s.Plan is not null ? null
+                    : $"Listed as this token sees them: GitHub lists the private packages of @{s.Facts.Owner} only to those given access to them, and nothing told this token to be an owner's (only owners see the plan), so some may be hidden";
+            if (s.TokenLogin is { } login && login.Equals(s.Facts.Owner, StringComparison.OrdinalIgnoreCase)) return null;
+            return s.TokenLogin is { } other
+                ? $"Listed as @{other} sees them: GitHub shows the private packages of @{s.Facts.Owner} only where @{other} was given access, so some may be hidden"
+                : $"Listed as this token sees them: GitHub did not say whose token it is, and it shows the private packages of @{s.Facts.Owner} only where that account was given access, so some may be hidden";
+        }
+    }
+
+    /// <summary>Why the packages are not known, in a few words; null when they were read.</summary>
+    public string? PackagesReason => Snapshot.Packages is not null ? null : PackagesAsk switch
+    {
+        { State: AskState.Locked, Needs: { } needs } => $"needs {needs}",
+        { State: AskState.Refused, Needs: { } needs } => $"not granted: {needs}",
+        { Note: { Length: > 0 } note } => note,
+        _ => "the packages were not read",
+    };
+
+    /// <summary>
+    /// What Plan health reads about the packages: private packages and their versions, and among the versions read,
+    /// the untagged and the old ones, and private packages of public repositories. Null each, with the reason, when the
+    /// packages (or the versions) were not read.
+    /// </summary>
+    public (int? Private, int? Versions, int? Untagged, int? Old, int? LinkedToPublic, string? Reason) PackageCounts
+    {
+        get
+        {
+            if (Snapshot.Packages is not { } p) return (null, null, null, null, null, PackagesReason);
+            var mine = p.Packages.Where(x => x.Private).ToList();
+            // None private in a list that may leave some out is not none: not measured, with why.
+            var unseen = PackagesHidden ?? (p.AllTypesRead ? null : $"not every registry was listed (not listed: {string.Join(", ", p.TypesNotRead)})");
+            if (mine.Count == 0 && unseen is not null) return (null, null, null, null, null, unseen);
+            var containers = mine.Where(x => x.IsContainer).ToList();
+            var versioned = mine.Where(x => x.Versions is not null).ToList();
+            int? untagged = containers.Count > 0 && containers.All(x => x.Versions is null) ? null : containers.Sum(x => x.Versions?.Untagged ?? 0);
+            int? old = mine.Count > 0 && versioned.Count == 0 ? null : versioned.Sum(x => x.Versions!.OlderThan90Days);
+            return (mine.Count, mine.Sum(x => x.VersionCount), untagged, old, mine.Count(x => x.RepositoryPublic == true),
+                untagged is null || old is null ? "the versions were not read" : null);
+        }
+    }
+
+    /// <summary>
+    /// An estimate of what a billed package takes: its share of the versions of the billed packages linked to its
+    /// repository, times the Packages storage the bill measured for that repository this month (average so far). GitHub
+    /// gives no package size, so this is the only figure there is, and it is shown as an estimate. Null when the bill or
+    /// the repository's storage is not known, and for a package GitHub does not bill.
+    /// </summary>
+    public double? EstimateGb(PackageFacts package)
+    {
+        if (!package.Metered || package.Repository is not { } repo || Snapshot.Packages is not { } all || Snapshot.Billing is null) return null;
+        var row = StorageByRepository.FirstOrDefault(r => r.Repository is { } name &&
+                                                          (name.Equals(repo, StringComparison.OrdinalIgnoreCase) || PlanUsageService.RepoMatches(name, repo)));
+        if (row is not { PackagesGb: > 0 }) return null;
+        var versions = all.Packages.Where(p => p.Metered && p.Repository is { } r && r.Equals(repo, StringComparison.OrdinalIgnoreCase)).Sum(p => p.VersionCount);
+        return versions > 0 ? row.PackagesGb * package.VersionCount / versions : null;
+    }
 
     /// <summary>
     /// The average stored so far this month, in GB, from storage lines of the bill. GitHub counts storage in GB-hours
@@ -401,8 +529,16 @@ public sealed class UsageReading
         };
     }
 
-    /// <summary>Plan health for this look: a status (on track, watch, over), never a grade, never stored.</summary>
-    public Analysis.PlanHealthCard Health => _health ??= Analysis.PlanHealth.Score(HealthInputs());
+    /// <summary>Plan health for this look: a status (on track, watch, over), never a grade, never stored. The package counts
+    /// come from the look's packages, when the access lent could read them.</summary>
+    public Analysis.PlanHealthCard Health => _health ??= Analysis.PlanHealth.Score(HealthInputsWithPackages());
+
+    /// <summary>The bill's lines and the plan, as <see cref="HealthInputs"/>, with the package counts of this look.</summary>
+    public Analysis.PlanHealthInputs HealthInputsWithPackages()
+    {
+        var p = PackageCounts;
+        return HealthInputs(p.Private, p.Versions, p.Untagged, p.Old, p.LinkedToPublic, p.Reason ?? PackagesReason);
+    }
     private Analysis.PlanHealthCard? _health;
 
     public Tone VerdictTone

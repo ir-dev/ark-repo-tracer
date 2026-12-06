@@ -1,0 +1,94 @@
+@model ResolutionView
+@* One resolution of the usage lexicon. On the look page its commands are filled in for the account where each value
+   passed its pattern; on the lexicon's page they are as written. Whatever is left to fill in is marked. Read-only steps
+   and dry runs come first, then what deletes (marked, with its caveats), then how to undo it. The app runs none of them. *@
+@{
+    var r = Model.Resolution;
+    var impact = ResolutionView.Impact(r.Impact);
+    var effort = ResolutionView.Effort(r.Effort);
+    var risk = ResolutionView.Risk(r.Risk);
+    var deletes = Model.Commands.Any(c => c.Destructive);
+    // A resolution the lexicon calls reversible, with a step that deletes, does not show a green "Reversible".
+    var reversible = ResolutionView.Reversible(r.Reversible, deletes);
+    // DESTRUCTIVE caveats go beside the command that deletes; with no such command they stay with the others.
+    var general = r.Caveats.Where(c => !deletes || !c.Contains("DESTRUCTIVE", StringComparison.Ordinal)).ToList();
+}
+<details class="rec res" id="@Model.Anchor">
+    <summary>
+        <span class="chip @(Model.Fits ? "good" : "")" title="@(Model.Fits ? "Deals with a cause the evidence points at" : "")">@(Model.Rank > 0 ? Model.Rank.ToString() : "·")</span>
+        <span class="t"><b>@r.Title</b><small>@r.Summary</small></span>
+        <span class="chip @reversible.Css">@reversible.Text</span>
+    </summary>
+    <div class="rec-body">
+        <p>@r.Summary</p>
+        <p class="meta" style="margin-top:10px">
+            <span class="chip @impact.Css">@impact.Text</span>
+            <span class="chip @effort.Css">@effort.Text</span>
+            <span class="chip @risk.Css">@risk.Text</span>
+            <span class="chip @reversible.Css">@reversible.Text</span>
+            @if (Model.Fits) { <span class="chip good">Deals with what the evidence shows</span> }
+            @if (deletes) { <span class="chip bad">Deletes something</span> }
+        </p>
+        @if (Model.Applies is { } applies) { <p class="muted small" style="margin-top:8px">@applies</p> }
+        @if (r.When.Length > 0) { <p class="small" style="margin-top:8px"><b>When:</b> @r.When</p> }
+        @if (r.Needs.Count > 0) { <p class="small" style="margin-top:4px"><b>Needs:</b> @string.Join(" · ", r.Needs)</p> }
+        @if (r.AppliesTo.Count > 0 && !r.AppliesTo.Contains("any")) { <p class="small" style="margin-top:4px"><b>Registries:</b> @string.Join(", ", r.AppliesTo)</p> }
+
+        @if (r.Steps.Count > 0)
+        {
+            <h4 style="margin-top:14px">Steps</h4>
+            <ol class="plain-list">
+                @foreach (var step in r.Steps) { <li>@System.Text.RegularExpressions.Regex.Replace(step, @"^\d+\.\s+", "")</li> }
+            </ol>
+        }
+
+        @for (var k = 0; k < Model.Commands.Count; k++)
+        {
+            var cmd = Model.Commands[k];
+            var id = $"{Model.Anchor}-cmd-{k + 1}";
+            <div class="cmd @(cmd.Destructive ? "destructive" : "")">
+                <div class="cmd-head">
+                    <b>@cmd.Label</b>
+                    <span class="chip">@cmd.Shell</span>
+                    @if (cmd.Destructive) { <span class="chip bad">Destructive</span> }
+                    @if (cmd.DryRun) { <span class="chip good">Dry run</span> }
+                    <button class="btn quiet small" type="button" data-copy="@id">Copy</button>
+                </div>
+                <pre class="prompt" id="@id">@UsageCommands.Highlight(cmd.Code, Model.Placeholders)</pre>
+                @if (cmd.Destructive && cmd.Caveats.Count > 0)
+                {
+                    <ul class="plain-list small caveats">
+                        @foreach (var caveat in cmd.Caveats) { <li>@caveat</li> }
+                    </ul>
+                }
+                @if (Model.ShowFillIn && cmd.Unfilled.Count > 0)
+                {
+                    <p class="small muted fill-in">Fill in:
+                        @for (var u = 0; u < cmd.Unfilled.Count; u++)
+                        {
+                            var (placeholder, means) = cmd.Unfilled[u];
+                            <code>@placeholder</code>@(means.Length > 0 ? $" ({means})" : "")@(u < cmd.Unfilled.Count - 1 ? "; " : "")
+                        }
+                    </p>
+                }
+            </div>
+        }
+
+        @if (general.Count > 0)
+        {
+            <h4 style="margin-top:14px">Caveats</h4>
+            <ul class="plain-list small">
+                @foreach (var caveat in general) { <li>@caveat</li> }
+            </ul>
+        }
+        @if (Model.Sources.Count > 0)
+        {
+            <p class="muted small" style="margin-top:12px">Sources:
+                @for (var i = 0; i < Model.Sources.Count; i++)
+                {
+                    <a href="@Model.Sources[i].Url" target="_blank" rel="noopener noreferrer">@Model.Sources[i].Title</a>@(i < Model.Sources.Count - 1 ? " · " : "")
+                }
+            </p>
+        }
+    </div>
+</details>

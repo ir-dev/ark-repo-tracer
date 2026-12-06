@@ -286,8 +286,13 @@ public sealed class ReportController : Controller
         Line();
         Line("| Dimension | Score | Grade | What moved it most |");
         Line("|---|---:|:---:|---|");
+        // The same test as the page: a dimension that adds nothing to the overall score (too little code, or below the
+        // coverage floor) has no score or grade of its own here either. Reports from before the rule book use the weight.
         foreach (var d in r.Score.Dimensions)
-            Line($"| {d.Name} | {(d.Weight == 0 ? "n/a" : d.Score.ToString(inv))} | {(d.Weight == 0 ? "" : d.Grade)} | {Md(d.Summary)} |");
+        {
+            var counted = r.Score.RuleBook > 0 ? d.Effective > 0 : d.Weight > 0;
+            Line($"| {d.Name} | {(counted ? d.Score.ToString(inv) : "n/a")} | {(counted ? d.Grade : "")} | {Md(d.Summary)} |");
+        }
         Line();
         if (r.Score.Actions.Count > 0)
         {

@@ -10,6 +10,22 @@
     <InternalsVisibleTo Include="ArkRepoTracer.Tests" />
   </ItemGroup>
 
+  <!-- The usage lexicon travels inside the assembly, so a container image or a bare publish folder always carries the
+       one the app was built with. It is not also published as a loose file. -->
+  <ItemGroup>
+    <Content Remove="Lexicon\**" />
+    <None Remove="Lexicon\**" />
+    <EmbeddedResource Include="Lexicon\github-usage-lexicon.json" LogicalName="ArkRepoTracer.Lexicon.github-usage-lexicon.json" />
+  </ItemGroup>
+
+  <!-- App_Data is what the running app writes (reports, records, logs, its database), never something it is built
+       from. The Web SDK makes every **/*.json Content, which would copy private reports and account records into bin
+       and into any publish folder or image: none of it is build input or output. -->
+  <ItemGroup>
+    <Content Remove="App_Data\**" />
+    <None Remove="App_Data\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Ark.oAuth.Client" Version="2.4.9" />
     <PackageReference Include="Ark.Rapid.Database" Version="0.0.23" />

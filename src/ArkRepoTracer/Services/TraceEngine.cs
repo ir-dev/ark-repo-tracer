@@ -77,7 +77,11 @@ public sealed class TraceEngine
 
             // The provider is asked about CI while the credential still exists; after this it is gone. A public
             // repository's runs are read the same way whoever traces it: git was given nothing, and nor is this call.
+            // A private repository's runs can be asked for only with the access lent, and whether they are answered
+            // depends on that access's scopes: they are shown in the report, and "CI success" is not scored for them,
+            // so two visitors lending different access get the same score.
             var ci = await _provider.GetCiRunsAsync(job.Repo, job.Credential, ct);
+            if (hadCredential || job.AccessMode != "public") (ci ??= new CiSignals()).LentAccess = true;
             var lent = job.Credential is { IsWiped: false };
             job.Credential?.Wipe();
             if (lent) job.Log("Credential discarded from memory. The rest of the trace reads the local copy only.");

@@ -47,6 +47,22 @@ public class AccessHardeningTests
         Assert.Null(await silent.GetCiRunsAsync(Repo(), null, default));      // a 404: no answer, and nothing claimed
     }
 
+    [Fact]
+    public async Task Runs_none_of_which_passed_or_failed_leave_the_success_rate_unknown_not_zero()
+    {
+        // Six pushes whose runs were all skipped or waiting for approval: nothing says how often the pipeline fails.
+        var runs = string.Join(",", Enumerable.Range(1, 6).Select(i =>
+            $$"""{"id":{{i}},"name":"ci","status":"completed","event":"push","conclusion":"{{(i % 2 == 0 ? "skipped" : "action_required")}}"}"""));
+        var (api, _, _) = Api(g => g.On("/repos/acme/app/actions/runs?per_page=100&exclude_pull_requests=true", $$"""{"total_count":6,"workflow_runs":[{{runs}}]}"""), Fake.GitHubToken(1));
+
+        var ci = await api.GetCiRunsAsync(Repo(), null, default);
+
+        Assert.NotNull(ci);
+        Assert.False(ci.RunsAvailable);
+        Assert.Equal(0, ci.SuccessPct);
+        Assert.Contains("none of which passed or failed", ci.Unread);
+    }
+
     // ---------- a wiped credential never becomes this host's token ----------
 
     [Fact]

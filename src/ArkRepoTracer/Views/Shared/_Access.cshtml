@@ -105,13 +105,13 @@
         <button class="btn quiet" id="access-cancel" type="button">Not now</button>
     </div>
     <ul class="promise" data-when="trace">
-        <li>Used for one trace. Git gets it only for a private repository, and only that repository's host is sent it. For a GitHub repository it also makes about a dozen read requests to api.github.com, for plan, usage and packages.</li>
+        <li>Used for one trace. Git gets it only for a private repository, and only that repository's host is sent it. For a GitHub repository it also makes up to about twenty read requests to api.github.com, for plan, usage and packages (a typed token is first checked with one more).</li>
         <li>Held in memory. Never written to disk, to a log, or into the report.</li>
         <li>Discarded the moment the clone and those requests are done. The copy is deleted when the report is ready.</li>
         <li>What GitHub answered about plan and usage stays in this host's memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for this browser only. The report carries a ledger of the rest.</li>
     </ul>
     <ul class="promise" data-when="usage">
-        <li>Used for one look: about a dozen read requests, sent only to api.github.com.</li>
+        <li>Used for one look: up to about twenty read requests, sent only to api.github.com.</li>
         <li>Held in memory for those requests and then wiped. Never written to disk, to a log, or into the report.</li>
         <li>What GitHub answered is kept in this host's memory for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, for this browser only, and then forgotten.</li>
     </ul>

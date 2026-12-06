@@ -165,7 +165,7 @@ public static class ScoreRuleBook
     //  PART 1. THE RULE BOOK
     // =================================================================================================================
 
-    public const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>Where this rule book lives, for the page and the JSON.</summary>
     public const string File = "Analysis/ScoreRuleBook.cs";
@@ -184,7 +184,15 @@ public static class ScoreRuleBook
             "Unmeasured checks are left out instead of counting as passed: CI configured but no runs reported is now not measured, where it used to be a free pass. " +
             "Scores round halves away from zero (84.5 is 85), where they used to round halves to even (84.5 was 84). " +
             "The share of the overall score is shown as each dimension's effective weight over the total."),
+        new(3, "2026-12-06",
+            "CI success does not apply to a repository traced with lent access: its runs can be read only with that access, and whether they are depends on " +
+            "what the access may read, so two visitors could get two scores. The runs are still shown. " +
+            "CI runs none of which passed or failed (all skipped, cancelled or waiting for approval) are now not measured, where they used to read as a 0% success rate."),
     ];
+
+    /// <summary>Why CI success does not apply to a repository traced with lent access.</summary>
+    public const string CiLentAccessReason =
+        "the runs of a repository traced with lent access can be read only with that access, which another visitor may not lend: they are shown, not scored, so the score is the same whoever traces it";
 
     // -----------------------------------------------------------------------------------------------------------------
     //  PRINCIPLES. Guarantees every rule below keeps. The first is the one the others serve.
@@ -283,7 +291,7 @@ public static class ScoreRuleBook
         "A rule's budget is its largest possible deduction: its largest band, or the cap of a per-item band.",
         "Every rule ends in one of three states. Measured: it read its value. Does not apply: the question does not arise for this repository (a solo project has no second maintainer; a repository without manifests needs no dependency bot); it is left out and changes nothing. Not measured: the question arises but the host gave no answer (no CI runs reported) or the history was not read to the end (the secret scan stopped at its time budget).",
         "A rule read over only part of the history counts as measured for the share it read: with 9,000 of 10,000 commits scanned, 90% of its budget is measured.",
-        "Needs a visitor's access: no such rule is allowed in the ARK score at all.",
+        "Needs a visitor's access: no such rule is allowed in the ARK score at all. CI runs are read for anyone only where the repository is public; for a repository traced with lent access, CI success does not apply (its runs are shown, not scored).",
         "Coverage = measured budget ÷ budget of the rules that apply. It is used only for a dimension with something not measured; every other dimension is scored exactly as in version 1.",
         "For such a dimension: score = 100 − points lost × applicable budget ÷ measured budget, so the gap is filled at the rate the measured checks lost points, not with a perfect score. Effective weight = nominal weight × coverage.",
         $"The floor: below {CoverageFloor:0%} coverage the dimension is shown as not measured, with an effective weight of 0.",
@@ -541,7 +549,7 @@ public static class ScoreRuleBook
 
     public static readonly ScoreRule CiSuccess = Rule("reliability.ci-success", "CI success rate",
         "The share of recent workflow runs that succeeded, as the host reports them.",
-        "only when CI is configured; not measured when the host reports no runs", "%", SrcCiRuns,
+        "only when CI is configured and the repository is traced without lent access; not measured when the host reports no runs, or none that passed or failed", "%", SrcCiRuns,
         Under(70, 15, "Stabilise the pipeline", "A pipeline that fails a third of the time is ignored. Fix or quarantine the flaky jobs."),
         Under(85, 8),
         GoodElse());
@@ -879,6 +887,18 @@ public static class ScoreRuleBook
     public static ScoreCard Score(ScoreInputs inputs) => new Scoring(inputs).Run();
 
     /// <summary>
+    /// A coverage as a percentage, never rounded onto the floor or onto 100% when it is not there: 0.4951 reads "49.5%",
+    /// not "50%", beside a rule that leaves out a dimension below 50%. Otherwise a whole percentage.
+    /// </summary>
+    public static string CoverageText(double coverage)
+    {
+        var whole = Round(coverage * 100);
+        return coverage < CoverageFloor && whole >= CoverageFloor * 100 || coverage < 1 && whole >= 100
+            ? (Math.Floor(coverage * 1000) / 10).ToString("0.0", CultureInfo.InvariantCulture) + "%"
+            : whole.ToString("0", CultureInfo.InvariantCulture) + "%";
+    }
+
+    /// <summary>
     /// A figure as a factor shows it, from a template that starts with the figure, such as "{0:0.#}%". While the figure,
     /// rounded for display, would sit on or across a band edge the raw value does not, one more decimal is shown: 30.2
     /// under "&gt; 30%" reads "30.2%", not "30%". Any other text is shown as it is.
@@ -930,6 +950,7 @@ public static class ScoreRuleBook
     private sealed class Scoring(ScoreInputs x)
     {
         private const double MiB = 1024 * 1024;
+        private const long GiBBytes = 1024L * 1024 * 1024;
 
         private readonly ScoreCard _card = new() { RuleBook = Version, Inputs = x };
         private readonly List<ActionItem> _actions = [];
@@ -1054,6 +1075,7 @@ public static class ScoreRuleBook
             else Scanned(rel, ConflictsInHistory, x.ConflictMarkerCommits);
             Rate(rel, ContinuousIntegration, x.CiSystems.Count, x.CiSystems.Count == 0 ? "none" : string.Join(", ", x.CiSystems), only: enoughCode);
             if (x.CiSystems.Count == 0) Skip(rel, CiSuccess, "no CI is configured");
+            else if (x.CiLentAccess) Skip(rel, CiSuccess, CiLentAccessReason);
             else if (x.CiRunsRead) Rate(rel, CiSuccess, x.CiSuccessPct, "{0:0}%", good: Show(CiSuccess, x.CiSuccessPct, "{0:0}%") + $" of the last {x.CiRuns} runs");
             else Unknown(rel, CiSuccess, string.IsNullOrWhiteSpace(x.CiRunsNote) ? "the host did not report CI runs" : x.CiRunsNote);
 
@@ -1144,8 +1166,11 @@ public static class ScoreRuleBook
             // ---- Footprint ----
             // Read from the clone alone: what git holds. Never the owner's plan or bill, and never anything an API is asked.
             var foot = Dim("footprint");
-            Rate(foot, PackSize, x.PackSizeKb / (1024.0 * 1024), Fmt.Bytes(x.PackSizeKb * 1024));
-            Rate(foot, HistoryOnlyLargeFiles, x.HistoryOnlyBytes / MiB, Fmt.Bytes(x.HistoryOnlyBytes));
+            // Shown as Fmt.Bytes writes a size; where that unit is the rule's own, as a template Show can widen, so a
+            // figure rounded onto a band edge it is not on gains a decimal (5.004 GB under "> 5 GB", not "5 GB").
+            var pack = x.PackSizeKb * 1024;
+            Rate(foot, PackSize, x.PackSizeKb / (1024.0 * 1024), pack >= GiBBytes ? "{0:0.##} GB" : Fmt.Bytes(pack));
+            Rate(foot, HistoryOnlyLargeFiles, x.HistoryOnlyBytes / MiB, x.HistoryOnlyBytes is >= (long)MiB and < GiBBytes ? "{0:0.#} MB" : Fmt.Bytes(x.HistoryOnlyBytes));
             Rate(foot, LargeFilesAtHead, x.LargestFileAtHeadBytes / MiB,
                 x.LargeFilesAtHead == 0 ? "none" : $"{x.LargeFilesAtHead} (largest: {x.LargestFileAtHead}, {Fmt.Bytes(x.LargestFileAtHeadBytes)})",
                 only: !x.OnGitHub);
@@ -1176,7 +1201,7 @@ public static class ScoreRuleBook
                 d.NotMeasured = t.Short && coverage < CoverageFloor;
                 d.Effective = d.Weight == 0 || d.NotMeasured ? 0 : !t.Short ? d.Weight : Round(d.Weight * coverage, 3);
                 var worst = d.Factors.Where(f => f.Points < 0).MinBy(f => f.Points);
-                d.Summary = d.NotMeasured ? $"Not measured: only {coverage:0%} of its points could be read."
+                d.Summary = d.NotMeasured ? $"Not measured: only {CoverageText(coverage)} of its points could be read."
                     : worst is null ? "Nothing of concern found." : $"{worst.Label}: {worst.Value}.";
             }
             card.Checks = _tally.Values.Sum(t => t.Checks);

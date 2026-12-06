@@ -5,7 +5,8 @@ using Microsoft.Extensions.Options;
 namespace ArkRepoTracer.Controllers;
 
 /// <param name="Until">When this host forgets the look.</param>
-public sealed record UsageShowModel(UsageReading Reading, ApprovalKind Approval, DateTimeOffset? Until = null);
+/// <param name="Findings">The lexicon's problems, held against this look.</param>
+public sealed record UsageShowModel(UsageReading Reading, ApprovalKind Approval, DateTimeOffset? Until = null, UsageFindings? Findings = null);
 
 /// <summary>The keys of the looks this browser asked for. Its own cookie, so looks never push out a trace's proof of ownership.</summary>
 public static class LookCookie
@@ -36,11 +37,13 @@ public sealed class UsageController : Controller
 {
     private readonly GitHubOptions _github;
     private readonly UsageLooks _looks;
+    private readonly UsageLexicon _lexicon;
 
-    public UsageController(IOptions<GitHubOptions> github, UsageLooks looks)
+    public UsageController(IOptions<GitHubOptions> github, UsageLooks looks, UsageLexicon lexicon)
     {
         _github = github.Value;
         _looks = looks;
+        _lexicon = lexicon;
     }
 
     /// <summary>
@@ -62,7 +65,25 @@ public sealed class UsageController : Controller
             Response.StatusCode = StatusCodes.Status404NotFound;
             return View("Gone");
         }
-        return View(new UsageShowModel(new UsageReading(look, GitHubPlans.FromKey(plan, look.Facts.OwnerIsOrg)), _github.Approval, _looks.Until(look.Id)));
+        var reading = new UsageReading(look, GitHubPlans.FromKey(plan, look.Facts.OwnerIsOrg));
+        return View(new UsageShowModel(reading, _github.Approval, _looks.Until(look.Id), UsageFindings.Evaluate(reading, _lexicon)));
+    }
+
+    /// <summary>
+    /// The look as a record to keep: the facts, the findings with their resolutions and filled-in commands, and what was
+    /// not read and why. Only for the browser holding the look's key, like the page; anyone else finds nothing. Built
+    /// for this answer and handed over as a download: this host keeps no copy of it.
+    /// </summary>
+    /// <param name="plan">The plan the visitor picked on the page, used only when GitHub did not name one.</param>
+    [HttpGet("/usage/{id}/record.json")]
+    public IActionResult Record(string id, string? plan)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (_looks.Get(id, LookCookie.Read(Request)) is not { } look) return NotFound();
+        var reading = new UsageReading(look, GitHubPlans.FromKey(plan, look.Facts.OwnerIsOrg));
+        var bytes = UsageRecord.Serialize(reading, UsageFindings.Evaluate(reading, _lexicon), _lexicon);
+        Response.Headers.ContentDisposition = $"attachment; filename=\"usage-record-{look.At.UtcDateTime:yyyyMMdd-HHmm}.json\"";
+        return File(bytes, "application/json; charset=utf-8");
     }
 
     /// <summary>

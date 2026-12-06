@@ -1,0 +1,168 @@
+@model UsageLexicon
+@* The usage lexicon, readable: every problem with how to recognise it and its causes, every resolution with its
+   commands as written, the terms and the sources. Generic knowledge about GitHub, with no account in it. *@
+@{
+    ViewData["Title"] = "How usage findings are drawn";
+    ViewData["Description"] = "The GitHub usage lexicon ARK Repo Tracer ships: the problems it recognises in plan usage, how each is measured, its causes, and every resolution with its commands.";
+    var lex = Model.Document;
+    var placeholders = lex?.Placeholders ?? new Dictionary<string, string>();
+    var noValues = new Dictionary<string, string>();
+    (string Css, string Word) Needs(string n) => n switch
+    {
+        "none" => ("good", "anyone may see it"),
+        "repo" => ("", "repository access"),
+        "user" => ("fair", "the account's bill (user, or Plan: Read-only)"),
+        "read:packages" => ("plum", "read:packages"),
+        "plan:read" => ("fair", "the plan (Plan: Read-only)"),
+        _ => ("", n),
+    };
+}
+<div class="wrap narrow" style="padding-top:34px">
+    <p class="muted small">
+        @if (lex is not null) { <text>@lex.Name · version @lex.Version · checked @lex.Checked · </text> }
+        <a href="~/method/usage-lexicon.json">The lexicon as JSON</a> · <code>Lexicon/github-usage-lexicon.json</code>
+    </p>
+    <h1>How usage findings are drawn</h1>
+    <p style="margin-top:10px;color:var(--ink-2)">A look at plan and usage measures what GitHub lets the access lent read: the bill, by product and by repository, this repository's artifacts and cache, and the owner's packages and their versions.
+        Those figures are held against the problems below. A problem is reported only when a measured figure passes the threshold written beside it; a figure whose facts need access nobody lent is "not read", says what to grant, and is never taken as fine.
+        Each problem lists every resolution, best first, with its commands. On a look, the commands are filled in for the account where each value passes a strict check; here they are as written, with what to fill in marked.
+        The app runs none of them. None of this is part of the ARK score, and nothing of it is stored.</p>
+
+    @if (lex is null)
+    {
+        <div class="note warn" style="margin-top:18px"><div><p><b>The lexicon could not be read, so looks show no findings.</b> Everything they measure is still shown.</p></div></div>
+    }
+    else
+    {
+        @if (!Model.IsValid)
+        {
+            <div class="note warn" style="margin-top:18px">
+                <div>
+                    <p><b>This copy of the lexicon failed its integrity check, so looks show no findings until it is fixed.</b> Everything they measure is still shown.</p>
+                    <ul class="plain-list small" style="margin-top:6px">@foreach (var e in Model.Errors.Take(10)) {<li>@e</li>}</ul>
+                </div>
+            </div>
+        }
+
+        <div class="card" style="margin-top:22px">
+            <h2>About it</h2>
+            <p style="margin-top:8px">@lex.About</p>
+            <h3 style="margin-top:14px">The problems</h3>
+            <ol class="plain-list" style="margin-top:8px">
+                @foreach (var p in lex.Problems) { <li><a href="#problem-@p.Id">@p.Title</a> <code>@p.Id</code></li> }
+            </ol>
+            <p class="small muted" style="margin-top:12px">Jump to: <a href="#resolutions">every resolution</a> · <a href="#placeholders">what a command leaves to fill in</a> · <a href="#terms">terms</a> · <a href="#sources">sources</a></p>
+        </div>
+
+        <div class="card" style="margin-top:18px">
+            <h2>How a signal reports a problem</h2>
+            <ul class="plain-list" style="margin-top:10px">
+                <li><b>A meter</b> (usage against an allowance or a limit) reports its problem at its own level: at "warn" to watch, at "bad" to act on.</li>
+                <li><b>A share</b> (one repository's part of a meter) reports it only when that repository alone is past the allowance.</li>
+                <li><b>A pointer</b> (many versions, a private package of a public repository) reports it, to watch, only at "bad".</li>
+                <li><b>An explainer</b> (which half of the meter, how long artifacts are kept) never reports a problem on its own: it explains one that is reported.</li>
+                <li>Where the plan is not known, a figure is held against the smallest and the largest allowance of the plans the account could be on, and says so. When the bill says which half of the shared storage meter is larger, that half's problem comes first.</li>
+            </ul>
+        </div>
+
+        @foreach (var p in lex.Problems)
+        {
+            <div class="card" style="margin-top:18px" id="problem-@p.Id">
+                <div class="card-head">
+                    <div>
+                        <h2>@p.Title</h2>
+                        <p><code>@p.Id</code> · @p.Area@if (p.Aliases.Count > 0) {<text> · also called @string.Join(", ", p.Aliases)</text>}</p>
+                    </div>
+                </div>
+                <p style="margin-top:8px">@p.Summary</p>
+                @if (p.HowGithubCounts.Count > 0)
+                {
+                    <h4 style="margin-top:14px">How GitHub counts it</h4>
+                    <ul class="plain-list small">@foreach (var x in p.HowGithubCounts) {<li>@x</li>}</ul>
+                }
+                @if (p.Symptoms.Count > 0)
+                {
+                    <h4 style="margin-top:14px">What it looks like</h4>
+                    <ul class="plain-list small">@foreach (var x in p.Symptoms) {<li>@x</li>}</ul>
+                }
+                <h4 style="margin-top:14px">How it is measured</h4>
+                <div class="table-wrap">
+                    <table class="rules">
+                        <thead><tr><th>Signal</th><th>Measures</th><th>Warn</th><th>Bad</th><th>Needs</th></tr></thead>
+                        <tbody>
+                            @foreach (var sg in p.Signals)
+                            {
+                                var (css, word) = Needs(sg.Needs);
+                                <tr id="signal-@sg.Id">
+                                    <td><b>@sg.What</b><code>@sg.Id</code></td>
+                                    <td class="small">@sg.Measure</td>
+                                    <td class="small">@sg.Warn</td>
+                                    <td class="small">@sg.Bad</td>
+                                    <td><span class="chip @css">@word</span></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (p.Causes.Count > 0)
+                {
+                    <h4 style="margin-top:14px">Causes</h4>
+                    <ul class="plain-list">
+                        @foreach (var cause in p.Causes)
+                        {
+                            <li id="cause-@cause.Id"><b>@cause.Title.</b> <span class="muted">@cause.Detail</span>@if (cause.Signal is { } sig) {<text> </text><a class="small muted" href="#signal-@sig">@sig</a>}</li>
+                        }
+                    </ul>
+                }
+                <h4 style="margin-top:14px">Resolutions, best first</h4>
+                <ol class="plain-list">
+                    @foreach (var id in p.Resolutions)
+                    {
+                        <li>@if (Model.Resolutions.TryGetValue(id, out var res)) {<a href="#res-@id">@res.Title</a>} else {<code>@id</code>}</li>
+                    }
+                </ol>
+                @if (p.Related.Count > 0)
+                {
+                    <p class="small muted" style="margin-top:10px">Related: @foreach (var rel in p.Related) {<a href="#problem-@rel">@rel</a><text> </text>}</p>
+                }
+            </div>
+        }
+
+        <div class="card" style="margin-top:18px" id="resolutions">
+            <h2>Every resolution</h2>
+            <p class="small muted" style="margin-top:6px">Read-only steps and dry runs first; what deletes is marked and comes after its dry run, with its caveats; then how to undo it. Placeholders are marked: on a look they are filled in where that was safe.</p>
+            <div class="recs" style="margin-top:12px">
+                @foreach (var res in lex.Resolutions)
+                {
+                    var view = new ResolutionView(res, UsageCommands.For(res, noValues, placeholders),
+                        res.Sources.Where(Model.Sources.ContainsKey).Select(x => Model.Sources[x]).ToList(), "res-" + res.Id, 0, false, null, placeholders, false);
+                    <partial name="~/Views/Usage/_Resolution.cshtml" model="view" />
+                }
+            </div>
+        </div>
+
+        <div class="card" style="margin-top:18px" id="placeholders">
+            <h2>What a command leaves to fill in</h2>
+            <p class="small muted" style="margin-top:6px">A look fills a placeholder in only when its value passes a strict pattern for what it is: a GitHub login, a repository name, a package name of its registry, a numeric version id. A command that deletes gets a package only when its resolution has a rule of its own for choosing it (whole packages: only one of an archived, deleted or dormant repository; untagged versions: the container whose versions read are untagged; old versions: the billed package that keeps the most), and a fork's commands never get the repository looked at. Anything else stays marked, for you to fill in. No credential is ever filled in.</p>
+            <dl class="dl" style="margin-top:12px">
+                @foreach (var (key, means) in placeholders) { <dt><code>@key</code></dt><dd style="font-weight:400">@means</dd> }
+            </dl>
+        </div>
+
+        <div class="card" style="margin-top:18px" id="terms">
+            <h2>Terms</h2>
+            <dl class="dl" style="margin-top:12px">
+                @foreach (var t in lex.Terms) { <dt id="term-@t.Id">@t.Term</dt><dd style="font-weight:400">@t.Means</dd> }
+            </dl>
+        </div>
+
+        <div class="card" style="margin-top:18px" id="sources">
+            <h2>Sources</h2>
+            <p class="small muted" style="margin-top:6px">Checked @lex.Checked. GitHub changes its pricing and limits from time to time; where this page and GitHub's own differ, GitHub's is right.</p>
+            <ul class="plain-list small" style="margin-top:10px">
+                @foreach (var src in lex.Sources) { <li id="source-@src.Id"><a href="@src.Url" target="_blank" rel="noopener noreferrer">@src.Title</a></li> }
+            </ul>
+        </div>
+    }
+    <p class="muted small" style="margin-top:18px"><a href="~/method/score#plan-health">How plan health is decided</a> · <a href="~/method/score">How the ARK score is decided</a></p>
+</div>

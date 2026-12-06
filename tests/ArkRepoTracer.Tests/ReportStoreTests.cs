@@ -301,4 +301,46 @@ public sealed class ReportStoreTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_root));
         Assert.NotNull(await store.GetAsync("github/acme/fixture", "20261120-090000-00000"));
     }
+
+    // ---------- what leaves this host with a build, and in the Markdown export ----------
+
+    [Fact]
+    public void Nothing_the_app_keeps_is_copied_into_a_build_or_a_publish_folder()
+    {
+        // The Web SDK makes every **/*.json Content (copied to bin and to publish), which would carry private reports and
+        // account records along. App_Data is taken out of both Content and None.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "ArkRepoTracer", "ArkRepoTracer.csproj"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var project = System.Xml.Linq.XDocument.Load(Path.Combine(dir!.FullName, "src", "ArkRepoTracer", "ArkRepoTracer.csproj"));
+        var removed = project.Descendants().Where(e => e.Attribute("Remove")?.Value == @"App_Data\**").Select(e => e.Name.LocalName).ToList();
+
+        Assert.Contains("Content", removed);
+        Assert.Contains("None", removed);
+    }
+
+    [Fact]
+    public void The_markdown_scorecard_gives_no_score_to_a_dimension_the_overall_score_left_out()
+    {
+        var report = Report();
+        report.Score.Dimensions =
+        [
+            new Dimension { Key = "security", Name = "Security", Weight = 20, Score = 79, Grade = "C", Effective = 0, NotMeasured = true, Coverage = 0.48,
+                Summary = "Not measured: only 48% of its points could be read." },
+            new Dimension { Key = "reliability", Name = "Reliability", Weight = 15, Score = 92, Grade = "A", Effective = 15, Coverage = 1 },
+        ];
+
+        var md = ArkRepoTracer.Controllers.ReportController.ToMarkdown(report);
+
+        Assert.Contains("| Security | n/a |  |", md);
+        Assert.DoesNotContain("| Security | 79 |", md);
+        Assert.Contains("| Reliability | 92 | A |", md);
+
+        // A report from before the rule book has no effective weights: there the weight decides, as it did.
+        report.Score.RuleBook = 0;
+        report.Score.Dimensions = [new Dimension { Key = "testing", Name = "Testing", Weight = 0, Score = 100, Grade = "A" }, new Dimension { Key = "craft", Name = "Craft", Weight = 10, Score = 70, Grade = "C" }];
+        var old = ArkRepoTracer.Controllers.ReportController.ToMarkdown(report);
+        Assert.Contains("| Testing | n/a |  |", old);
+        Assert.Contains("| Craft | 70 | C |", old);
+    }
 }

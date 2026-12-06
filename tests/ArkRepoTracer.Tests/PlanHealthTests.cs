@@ -41,6 +41,26 @@ public class PlanHealthTests
     }
 
     [Fact]
+    public void A_share_just_short_of_a_band_never_reads_as_reaching_it()
+    {
+        // 0.498 of 0.5 GB is 99.6%: worth watching, not over, and it says 99.6%, not 100%.
+        var near = PlanHealth.Score(Comfortable with { SharedStorageGb = 0.498, LfsStorageGb = 7.96 });
+        var storage = Factor(near, PlanHealthRuleBook.SharedStorage);
+        Assert.Equal("warn", storage.Tone);
+        Assert.Contains("(99.6%)", storage.Value);
+        Assert.DoesNotContain("(100%)", storage.Value);
+        // 7.96 of 10 GB is 79.6%: on track, and it says 79.6%, not 80%.
+        var lfs = Factor(near, PlanHealthRuleBook.LfsStorage);
+        Assert.Equal("good", lfs.Tone);
+        Assert.Contains("(79.6%)", lfs.Value);
+
+        // Away from an edge, and on one, a whole number.
+        Assert.Equal("85", PlanHealth.Percent(PlanHealthRuleBook.SharedStorage, 85.2));
+        Assert.Equal("100", PlanHealth.Percent(PlanHealthRuleBook.SharedStorage, 100));
+        Assert.Equal("99.96", PlanHealth.Percent(PlanHealthRuleBook.SharedStorage, 99.96));
+    }
+
+    [Fact]
     public void Everything_inside_its_allowance_is_on_track()
     {
         var card = PlanHealth.Score(Comfortable);

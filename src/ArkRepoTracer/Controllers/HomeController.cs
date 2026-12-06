@@ -19,12 +19,14 @@ public sealed class HomeController : Controller
     private readonly ReportStore _store;
     private readonly GitHubOptions _github;
     private readonly GitHubGrants _grants;
+    private readonly UsageLexicon _lexicon;
 
-    public HomeController(ReportStore store, IOptions<GitHubOptions> github, GitHubGrants grants)
+    public HomeController(ReportStore store, IOptions<GitHubOptions> github, GitHubGrants grants, UsageLexicon lexicon)
     {
         _store = store;
         _github = github.Value;
         _grants = grants;
+        _lexicon = lexicon;
     }
 
     /// <summary>
@@ -56,6 +58,18 @@ public sealed class HomeController : Controller
     [HttpGet("/method/score.json")]
     public IActionResult ScoreMethodJson() =>
         Content(ScoreRuleBook.Json(new JsonSerializerOptions(ReportStore.Json) { WriteIndented = true }), "application/json; charset=utf-8");
+
+    /// <summary>
+    /// The GitHub usage lexicon, readable: every problem with how GitHub counts it, its signals and causes, and every
+    /// resolution with its impact, effort, risk, steps, commands, caveats and sources. Generic knowledge, no account in it.
+    /// </summary>
+    [HttpGet("/method/usage")]
+    public IActionResult UsageMethod() => View(_lexicon);
+
+    /// <summary>The lexicon file itself, byte for byte as the app ships it.</summary>
+    [HttpGet("/method/usage-lexicon.json")]
+    public IActionResult UsageLexiconJson() =>
+        _lexicon.Raw.Length == 0 ? NotFound() : File(_lexicon.Raw, "application/json; charset=utf-8");
 
     [Route("/error/{status:int?}")]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]

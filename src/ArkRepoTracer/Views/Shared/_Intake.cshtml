@@ -1,7 +1,8 @@
 @model IntakeModel
 @* The one form, and the one road: a trace reads the history and, for a GitHub repository, the owner's plan and usage
-   beside it, with one access lent once. Reading the input and the access panel are shared with a report page, which
-   uses the same panel to read plan and usage again. *@
+   beside it, with one access lent once. Before anything is traced the visitor knows which way they are going: a
+   private repository asks for access, and a public GitHub repository asks which report (the choice card). Reading
+   the input and the access panel are shared with a report page, which uses the same panel to read plan and usage again. *@
 <form class="tracer" id="intake" data-purpose="trace" data-resume="@(Model.Resume ? "1" : null)" autocomplete="off" novalidate>
     <div class="row">
         <label class="sr" for="repo">Repository link, owner/repo, or clone command</label>
@@ -10,7 +11,41 @@
         <button class="btn" type="submit" data-go="trace">Trace it</button>
     </div>
     <div class="read" id="read" aria-live="polite">
-        <span>Understands browser links, clone URLs (https or SSH), <code>owner/repo</code>, <code>git clone …</code>, <code>gh repo clone …</code>, GitLab, Bitbucket, Azure DevOps, gists and GitHub repository ids. For a GitHub repository the owner's plan, usage and packages are read along with the history: lend access once and you see all of it, or nothing is lent and you see everything anyone may.</span>
+        <span>Understands browser links, clone URLs (https or SSH), <code>owner/repo</code>, <code>git clone …</code>, <code>gh repo clone …</code>, GitLab, Bitbucket, Azure DevOps, gists and GitHub repository ids. Access is checked first, with no credential: a private repository asks you to lend access, and a public GitHub repository lets you choose between the report anyone may have and an enhanced one with the owner's plan, usage and packages.</span>
+    </div>
+
+    @* Asked once access is checked and before anything is traced, for a public GitHub.com repository that came with
+       nothing lent: which report? The script opens it from the answer to a start (status "choose") and fills in the
+       names. "Trace without access" starts the trace with what anyone may read; "Lend access" opens the panel below. *@
+    <div class="card tone choice" id="choice" role="group" aria-labelledby="choice-title" hidden>
+        <h2 id="choice-title"><span class="chip good">public</span> Which report do you want?</h2>
+        <p style="margin-top:6px"><b data-fill="repo">This repository</b> can be read without a credential, so it can be traced right away. Lending GitHub access once adds what only its owner can see.</p>
+        <div class="ways">
+            <div class="way">
+                <h3>Standard report</h3>
+                <p class="small muted">Nothing lent. The trace starts now.</p>
+                <ul class="promise">
+                    <li><span>The whole history: every branch, tag and commit</span></li>
+                    <li><span>The full ARK score, its badge, and the fix-it prompts</span></li>
+                    <li><span>What GitHub shows anyone about its Actions: cache, artifacts and runs</span></li>
+                </ul>
+                <p class="small muted">The owner's plan, usage, bill and packages show as not available.</p>
+                <button class="btn" id="choose-plain" type="button" data-choose>Trace without access</button>
+            </div>
+            <div class="way">
+                <h3>Enhanced report</h3>
+                <p class="small muted">Lend GitHub access once: @(Model.Approval != ApprovalKind.None ? "an approval or a token" : "a token").</p>
+                <ul class="promise">
+                    <li><span>Everything in the standard report</span></li>
+                    <li><span>The plan <span data-fill="owner">the owner</span> is on, and what it includes</span></li>
+                    <li><span>This month's Actions minutes, storage, Git LFS and bill, with plan health</span></li>
+                    <li><span>The packages: which take up the storage, and how to free it</span></li>
+                </ul>
+                <p class="small muted">Worth it only with access lent by <span data-fill="who">the owner</span>: GitHub shows a plan and a bill to nobody else. Shown only to you, for @UsageLooks.Keep.TotalMinutes.ToString("0") minutes, and never in the report.</p>
+                <button class="btn" id="choose-lend" type="button" data-choose>Lend access</button>
+            </div>
+        </div>
+        <p class="small muted" style="margin-top:12px">The ARK score is the same either way: it never reads anything lent. <a href="~/method/score">How it is decided</a></p>
     </div>
 
     <partial name="_Access" model="new AccessPanelModel(Purpose.Trace, Model.Approval)" />

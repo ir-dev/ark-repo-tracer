@@ -69,6 +69,7 @@ public sealed partial class ReportBuilder
             CiSystems = _r.Reliability.Ci.Systems.ToList(),
             CiRunsRead = _r.Reliability.Ci.RunsAvailable,
             CiRunsNote = _r.Reliability.Ci.RunsAvailable ? null : _r.Reliability.Ci.Unread,
+            CiLentAccess = _r.Reliability.Ci.LentAccess,
             CiSuccessPct = _r.Reliability.Ci.SuccessPct,
             CiRuns = _r.Reliability.Ci.Runs,
 

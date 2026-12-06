@@ -144,6 +144,28 @@ public class TraceEngineTests(FixtureRepo fx) : IClassFixture<FixtureRepo>
     }
 
     [Fact]
+    public async Task A_trace_with_lent_access_does_not_score_ci_success_so_its_score_is_the_same_whoever_lends()
+    {
+        var gated = Build("ci-lent");
+        var job = Job(mode: "token");
+        await gated.Engine.RunAsync(job, default);
+        var report = await gated.Store.GetAsync(job.Report!.RepoKey, job.Report.Stamp);
+
+        Assert.True(report!.Reliability.Ci.LentAccess);
+        Assert.True(report.Score.Inputs!.CiLentAccess);
+        var outcome = report.Score.Dimensions.Single(d => d.Key == "reliability").Rules.Single(o => o.Rule == Analysis.ScoreRuleBook.CiSuccess.Id);
+        Assert.Equal(Analysis.ScoreRuleBook.NotApplicable, outcome.State);
+
+        // A public repository's runs are read the same way for anyone, so there it stays a rule like any other.
+        var open = Build("ci-public");
+        var anyone = Job();
+        await open.Engine.RunAsync(anyone, default);
+        var publicReport = await open.Store.GetAsync(anyone.Report!.RepoKey, anyone.Report.Stamp);
+        Assert.False(publicReport!.Reliability.Ci.LentAccess);
+        Assert.False(publicReport.Score.Inputs!.CiLentAccess);
+    }
+
+    [Fact]
     public async Task A_private_repository_keeps_one_address_from_trace_to_trace()
     {
         var rig = Build("private-key");

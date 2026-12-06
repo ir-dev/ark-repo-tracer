@@ -1,6 +1,7 @@
-// ARK Repo Tracer: the intake (read → check access → lend access once → a trace that reads the history and, for a
-// GitHub repository, plan and usage beside it), the progress page, and the report's small interactions, including
-// reading plan and usage again from a report. No dependencies. Text from the server is always set with textContent.
+// ARK Repo Tracer: the intake (read → check access → choose the way: lend access once, or for a public GitHub
+// repository trace with nothing lent → a trace that reads the history and, for a GitHub repository, plan and usage
+// beside it), the progress page, and the report's small interactions, including reading plan and usage again from a
+// report. No dependencies. Text from the server is always set with textContent.
 (function () {
   "use strict";
 
@@ -118,20 +119,22 @@
   // The home page's form traces: the history and, for a GitHub repository, plan and usage beside it. A report page
   // (and a look's own page) carries the same form with the repository in a hidden field and data-purpose="usage": it
   // reads plan and usage again, and data-back names the page to come back to. The access panel, the token and the
-  // one-time approval are the same everywhere. The server answers in one shape: go (with the page to open), auth
-  // (with what to lend), or a refusal.
+  // one-time approval are the same everywhere. The server answers in one shape: go (with the page to open), choose
+  // (a public GitHub repository: which report?), auth (with what to lend), or a refusal.
   var form = $("intake");
   if (form) {
     var input = $("repo"), read = $("read"), access = $("access-panel"), steps = $("steps"), token = $("token"), username = $("username");
+    var choice = $("choice");   // only under the home page's form: a trace is the only road that asks which report
     var hint = read.firstElementChild ? read.firstElementChild.cloneNode(true) : null;
     var home = form.getAttribute("data-purpose") || "trace";
     var purpose = home;
     var back = form.getAttribute("data-back") || "";
-    var grant = null, seq = 0, busy = false, device = null;
+    // answer: the "choose" answer while the visitor is choosing, or lending for the enhanced report; null otherwise.
+    var grant = null, seq = 0, busy = false, device = null, answer = null;
 
     var say = function (nodes, isError) { sayIn(read, nodes, isError); };
     var buttons = function (off) {
-      form.querySelectorAll("button[type=submit]").forEach(function (b) { b.disabled = off; });
+      form.querySelectorAll("button[type=submit], button[data-choose]").forEach(function (b) { b.disabled = off; });
       document.querySelectorAll('button[form="intake"]').forEach(function (b) { b.disabled = off; });
     };
 
@@ -145,15 +148,41 @@
       });
     };
 
-    var closeAccess = function () {
+    // Hides the panel and drops what was in it, a pending approval on GitHub included: a hidden panel never goes on
+    // to lend, so an approval finished later cannot start a trace nobody asked for.
+    var hidePanel = function () {
       access.hidden = true;
       token.value = "";
       username.value = "";
       if (device) device.stop();
       grant = null;
-      setStep(1);
+    };
+    // Opened from the choice, the panel closes back to it: the visitor can still take the report without access.
+    var closeAccess = function () {
+      hidePanel();
+      if (answer && choice) { choice.hidden = false; setStep(3); }
+      else setStep(1);
     };
     $("access-cancel").addEventListener("click", closeAccess);
+
+    // Forgets the choice: the repository changed, or the server answered something else.
+    var closeChoice = function () {
+      answer = null;
+      if (choice) choice.hidden = true;
+    };
+
+    // r is a "choose" answer: the repository is public on GitHub and nothing was lent, so the visitor picks the
+    // report. The same answer fills the access panel in, should they lend.
+    var openChoice = function (r) {
+      answer = r;
+      hidePanel();
+      choice.hidden = false;
+      choice.querySelectorAll('[data-fill="repo"]').forEach(function (n) { n.textContent = r.repo || "This repository"; });
+      choice.querySelectorAll('[data-fill="owner"]').forEach(function (n) { n.textContent = r.owner ? "@" + r.owner : "the owner"; });
+      choice.querySelectorAll('[data-fill="who"]').forEach(function (n) { n.textContent = r.who || "the owner"; });
+      setStep(3);
+      choice.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
 
     // r is the answer to a start that asked for access; without one the panel opens as the page wrote it. For a
     // GitHub.com repository the panel offers the one access that reads everything (data-github); for any other host,
@@ -218,26 +247,63 @@
       input.addEventListener("input", function () {
         clearTimeout(debounce);
         debounce = setTimeout(resolve, 220);
+        // Another repository: whatever was asked about the last one no longer holds.
+        var choosing = !!answer;
+        closeChoice();
         if (!access.hidden) closeAccess();
+        else if (choosing) setStep(1);
       });
       if (input.value.trim()) resolve();
     }
 
-    // want is the road a button named; without one (lending, looking again) the page's own road is kept.
-    var start = function (want) {
+    // want is the road a button named; without one (lending, looking again) the page's own road is kept. without is
+    // true when the visitor chose the report that needs no access: nothing in the panel goes with it. resuming is
+    // true when the page starts on its own, back from approving on GitHub: the approval waits in a cookie, so the
+    // page holds no grant, but it is lending.
+    var start = function (want, without, resuming) {
       var value = input.value.trim();
       if (!value || busy) return;
-      if (want && want !== purpose) { closeAccess(); purpose = want; }
+      if (want && want !== purpose) { closeChoice(); closeAccess(); purpose = want; }
+      var lending = !without && (!!resuming || token.value.trim() !== "" || !!grant);
+      // Lending for the enhanced report with nothing to lend would only bring the same question back.
+      if (answer && !access.hidden && !want && !lending) {
+        var canApprove = $("approve") && !$("approve").hidden;
+        $("access-msg").textContent = (canApprove ? "Paste a token first, or approve on GitHub." : "Paste a token first.") +
+          " Or choose Not now to go back and trace without access.";
+        token.focus();
+        return;
+      }
       busy = true;
       buttons(true);
-      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "About a dozen questions, one a second, so this takes a little while.")]);
-      else { setStep(2); say([el("span", "chip spin", "checking access"), el("span", null, "Asking the host whether this repository can be read. A GitHub repository's plan and usage may be read now too, one question a second.")]); }
-      post("/intake/start", { purpose: purpose, input: value, token: token.value, username: username.value, grant: grant, back: back }).then(function (r) {
+      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "Up to about twenty questions, one a second, so this takes a little while.")]);
+      else {
+        setStep(2);
+        if (without) say([el("span", "chip spin", "starting"), el("span", null, "Tracing with what anyone may read. Nothing is lent.")]);
+        else if (lending) say([el("span", "chip spin", "checking access"), el("span", null, "Checking the access you lent. A GitHub repository's plan and usage are read now too, one question a second.")]);
+        else say([el("span", "chip spin", "checking access"), el("span", null, "Asking the host, without any credential, whether this repository is public or private. Nothing is traced until you know which way you are going.")]);
+      }
+      var fields = { purpose: purpose, input: value, back: back };
+      if (without) fields.access = "none";
+      else { fields.token = token.value; fields.username = username.value; fields.grant = grant; }
+      post("/intake/start", fields).then(function (r) {
         busy = false;
         buttons(false);
         token.value = "";                       // never keep a token in the page longer than the one request
-        if (r.status === "go") grant = null;    // one approval, one trace or look: the server has taken it
+        // One approval, one trace or look: the server has taken it. Asked to choose, it had none it could use.
+        if (r.status === "go" || r.status === "choose") grant = null;
         if (purpose === "usage") grant = null;
+        if (r.status === "choose" && choice) {
+          say([el("span", "chip good", r.chip || "public"), el("span", null, r.note || "Public repository: readable without a credential."), el("span", null, "Choose your report below.")]);
+          openChoice(r);
+          return;
+        }
+        if (r.status === "auth" && answer && lending) {
+          // Lent for the enhanced report and refused: the panel stays, and Not now still leads back to the choice.
+          say([el("span", "chip warn", r.chip || "not accepted"), el("span", null, r.title || "")]);
+          openAccess(r);
+          return;
+        }
+        if (r.status !== "go") closeChoice();
         if (r.status === "go") {
           if (purpose === "trace") setStep(4);
           say(r.message || "Opening…");
@@ -257,7 +323,7 @@
       }).catch(function () {
         busy = false;
         buttons(false);
-        setStep(1);
+        setStep(answer ? 3 : 1);   // still choosing: the choice, or the panel opened from it, stays where it was
         say("Could not reach this host. Check your connection and try again.", true);
       });
     };
@@ -272,6 +338,16 @@
         if (e.key === "Enter") { e.preventDefault(); start(null); }
       });
     });
+
+    // The two reports of a public GitHub repository: trace now with nothing lent, or lend access for the enhanced one.
+    if (choice) {
+      $("choose-plain").addEventListener("click", function () { start(null, true); });
+      $("choose-lend").addEventListener("click", function () {
+        if (!answer || busy) return;
+        choice.hidden = true;
+        openAccess(answer);
+      });
+    }
 
     device = deviceFlow({
       go: $("device-go"), wait: $("device-wait"), code: $("device-code"), link: $("device-url"), state: $("device-state"),
@@ -303,7 +379,7 @@
       clean.searchParams.delete("github");
       window.history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
     }
-    if (form.getAttribute("data-resume") === "1" && input.value.trim()) start(null);
+    if (form.getAttribute("data-resume") === "1" && input.value.trim()) start(null, false, true);
     else if (why) { ++seq; say(why, true); }
   }
 

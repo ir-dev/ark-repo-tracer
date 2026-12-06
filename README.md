@@ -82,10 +82,14 @@ configuration), or open `ArkRepoTracer.sln` in Visual Studio or Rider and start 
 1. **Reads whatever you paste.** A browser link, an https or SSH clone URL, `owner/repo`, `owner/repo@branch`,
    a `git clone …` or `gh repo clone …` command line, a Markdown link, a link to a file, issue or pull request,
    a GitHub repository id, or a GitLab, Bitbucket, Azure DevOps, gist or self-hosted address.
-2. **Checks access without a credential.** It asks the host whether the repository is public. A token is never
-   sent to a repository that does not need one.
-3. **Borrows access when the repository is private.** You lend a read-only token, or approve a one-time code
-   on GitHub (the device flow). Either is held in memory for one clone and then discarded.
+2. **Checks access without a credential.** Before anything is traced, it asks the host whether the repository is
+   public or private. A token is never sent to a repository that does not need one.
+3. **Asks which way to go.** A private repository needs access: you lend a read-only token, or approve on GitHub
+   (one click, or a one-time code: the device flow). A public GitHub.com repository can go either way, so you choose:
+   the **standard report**, traced at once with nothing lent, or the **enhanced report**, which adds the owner's plan,
+   usage and packages for access lent once. See [Which report](#which-report-asked-before-the-trace). Whatever is
+   lent is held in memory for one trace and then discarded. A public repository on another host has nothing more to
+   show for a token, so it is traced straight away.
 4. **Traces every commit.** All branches and tags, every line ever added or removed, and the tree as it stands
    today. The clone is then deleted. Only the report is kept.
 5. **Files the report under the repository's name.** `/github/owner/repo` always opens the newest report, and
@@ -119,6 +123,29 @@ There is one road. Paste a repository and press **Trace it**: for a GitHub.com r
 history for the ARK score and, beside it, where the owner stands on their GitHub plan this month. One access,
 lent once, serves both (`POST /intake/start`). The old `/usage` address leads to the same form.
 
+### Which report: asked before the trace
+
+Access is checked first, with no credential. A private repository goes straight to the access panel: access is the
+only way in. A public GitHub.com repository that came with nothing lent can have two reports, so
+`POST /intake/start` stops there and answers `choose`. Nothing is traced, queued or written to the host's record
+for the question. The home page then shows the two side by side:
+
+- **Standard report**: traced at once with nothing lent (the start is sent again with `access=none`, and nothing
+  lent is used then, whatever else the request carries). The whole history, the full ARK score and its badge, the
+  fix-it prompts, and what GitHub shows anyone about the repository's Actions. The plan, the bill and the packages
+  show as not available.
+- **Enhanced report**: the access panel opens, filled in from the same answer, and the start goes ahead with the
+  approval or the token. Everything in the standard report, plus the owner's plan, this month's usage and bill with
+  Plan health, the packages, which repository holds the storage, and what the figures point at. A typed token is
+  first put to GitHub in one call on api.github.com, before the look starts; one GitHub refuses keeps the visitor at the panel rather than turning quietly into the standard
+  report, and **Not now** leads back to the choice.
+
+The card says plainly that lending only helps when the access belongs to the owner (for an organization, one of
+its owners or billing managers), since GitHub shows a plan and a bill to nobody else, and that the ARK score is the
+same either way. A request that already carries access (a typed token, an approval on GitHub, a link with a
+credential in it) is not asked: the visitor has already chosen. The rule lives in one place,
+`AccessPlan.AsksFirst` in `src/ArkRepoTracer/Services/RepoIntake.cs`.
+
 **Without access**, everything anyone may read is read: the whole history and the full ARK score of a public
 repository, and what GitHub shows anyone about its Actions (cache, artifacts, runs this month). The report's
 **Plan and usage** section then says, in so many words, that the plan, the bill and the packages are not
@@ -127,7 +154,9 @@ owners and billing managers. **With access**, the same section shows all of it, 
 traced in full. The ARK score never depends on what was lent (see [How the ARK score is decided](#how-the-ark-score-is-decided)).
 
 **Plan health** sits at the top of the section: a status, never a grade. It reads *on track*, *watch* (80% of an
-included amount, or ahead of the month's pace) or *over* (an included amount used up, or anything billed), and
+included amount, ahead of the month's pace, or Actions compute past its included amount with nothing billed, since
+GitHub counts free public-repository minutes in the same total) or *over* (any other included amount used up, or
+anything billed). The package counts feed it too: private packages and versions, untagged and old versions. It
 each check that needs access nobody lent is listed as not read, with what it needs. It is not part of the ARK
 score, is never stored, and is shown only to the browser that read it. Its rules are on the same method page,
 under [`/method/score#plan-health`](#how-the-ark-score-is-decided).
@@ -135,10 +164,35 @@ under [`/method/score#plan-health`](#how-the-ark-score-is-decided).
 | Part | What is in it | What it needs |
 |---|---|---|
 | **This month, against the plan** | Actions compute (GitHub states the allowance in dollars: $12 on Free, $18 on Pro and Team, $300 on Enterprise Cloud), Actions and Packages storage, Packages data transfer, Git LFS storage and bandwidth, Codespaces (personal accounts), seats (organizations). | **Account permissions → Plan: Read-only** for a personal account. For an organization, **Organization permissions → Plan: Read-only** for its plan and **Administration: Read-only** for its bill, held by an owner or billing manager. |
-| **Packages** | Every package the owner keeps, its versions, untagged and old versions, and which repository each belongs to, with every way to free the room. | `read:packages`: the approval on GitHub, or a classic token. GitHub does not let a fine-grained token read packages. |
+| **Storage by repository** | This month's Actions storage and Packages storage per repository, from the bill's own items: the average held so far and each repository's share of the meter. This is what names the repository that fills the storage. | The same as the first row. |
+| **Packages** | Every package the owner keeps, one list per registry GitHub hosts, ranked billed first (private npm, Maven, NuGet and RubyGems share the storage meter with Actions artifacts; container images on ghcr.io are free today, public packages always), then private, then by versions. For the first five: the active versions, untagged container versions, versions older than 90 days, newest and oldest. Which repository each belongs to, and whether that repository is public (a private package of a public repository can be made public, which makes it free). **GitHub's API gives no package or version size**: the page says so, and shows an estimate only where the bill gives the repository's Packages storage, labelled as one. | `read:packages`: the approval on GitHub, or a classic token. GitHub does not let a fine-grained token read packages. GitHub lists only what the token's account may see, so an empty list counts as proof only in the owner's own view. |
 | **This repository** | Its size against GitHub's advice, the Actions cache against its limit, artifacts, its share of the month's minutes, and its runs day by day. | Nothing for a public repository. **Actions: Read-only** for a private one. |
 | **The plan, and the others** | What every plan for that kind of account includes, side by side, with this month's use beside it. | Nothing. |
 | **Everything GitHub counted** | The month's usage report per product and SKU: value, covered and billed. | The same as the first row. |
+
+**What the facts point at.** The look is held against the **GitHub usage lexicon**
+(`src/ArkRepoTracer/Lexicon/github-usage-lexicon.json`, embedded in the build): nine problems (the shared storage
+over the plan, artifacts filling it, packages, the Actions cache, compute pace, Git LFS, repository size, package
+data transfer, billing), each with the signals that show it, its likely causes, and every resolution best first, with
+impact, effort, risk, whether it can be undone, steps, commands, caveats and sources. A signal fires only from
+measured figures; one whose facts need access nobody lent is listed as not read, with what it needs, never as fine.
+GitHub bills artifacts and private packages from one storage meter, so a finding says which half of it is to blame.
+Without access the findings still run on what anyone may see (the repository's artifacts and cache).
+
+Commands are filled in only with values that pass strict checks (login, repository, package name per registry,
+version id; URL-encoded where the API wants it). A value that fails stays a placeholder to fill in, and no token is
+ever put into a command. A command that deletes is marked, comes after its read-only or dry-run companion, carries
+its caveats (the 30-day restore window, the 5,000-download rule for public packages, multi-arch images whose untagged
+children must stay), and names a package only when that package fits the resolution (an archived repository's
+package for "delete the packages of archived repositories"); otherwise the name is left to fill in. The app runs no
+command. The lexicon is rendered at **`/method/usage`** and served as it is at **`/method/usage-lexicon.json`**. An
+integrity test checks every reference in it; at run time a broken copy logs one warning and leaves the findings out,
+and stops nothing.
+
+**Download this as a record.** The look page offers `/usage/{id}/record.json`: the facts read, the findings with
+their lexicon ids and filled-in commands, and what was not read and why. It is built when asked, only for the
+browser that holds the look (anyone else gets 404), sent `no-store` as an attachment, and says how access was lent
+but never holds the credential. This host keeps no copy.
 
 **One access, three ways to lend it.** The access panel offers them all and says what each one shows
 (`src/ArkRepoTracer/Services/GitHubAccess.cs` is the one place that defines them):
@@ -169,7 +223,9 @@ section, and the section is left out of print and of the Markdown and JSON downl
 one neutral line about it, the same for every GitHub repository: "Plan and usage were read apart, for the browser
 that asked. Nothing of them is in this report."
 
-**How it is read.** A look makes at most 24 calls to api.github.com, through the same gate as everything else (one
+**How it is read.** A look makes at most 24 calls to api.github.com (20 in the worst case: the repository 2, the
+plan 1, the bill 1, the cache 2, artifacts 2, runs 1, one package list per registry 6, the versions of five packages
+5), through the same gate as everything else (one
 a second), and stops asking the moment GitHub says the token asks too often; a visitor's rate limit stops only that
 visitor's look, never the lane everyone shares. Without a lent credential, a repository that turns out to be
 private (even if the host's own `GitHub:ApiToken` could see it) is answered exactly like one GitHub does not show:
@@ -302,7 +358,9 @@ The principles every rule keeps:
 
 - **The score is a function of the repository and its host, never of what a visitor lent.** Every value it reads
   comes from the clone or from facts the host shows anyone. Lending access can show you more about the plan; it
-  cannot move the grade, up or down.
+  cannot move the grade, up or down. A private repository's CI runs can be read only with the access lent, and
+  whether they are depends on what that access may read, so for it CI success does not apply: the runs are shown,
+  not scored.
 - **One rule book for everyone.** No rule reads who owns the repository, its stars, its language or who asked.
   Thresholds are absolute, never curved against other repositories.
 - **Unknown is never scored as good.** A check that does not apply is left out. A check that could not be
@@ -337,10 +395,12 @@ end to end, lists the known limitations of the rules (solo projects, messages no
 monorepos and more) with the rules they come from, and keeps a changelog.
 
 **Changing a rule.** Edit it in `ScoreRuleBook.cs`, raise `ScoreRuleBook.Version` and add a line to its changelog.
-A report records the version that scored it, the badge's hover text names it ("rule book v2"), and a repository
+A report records the version that scored it, the badge's hover text names it ("rule book v3"), and a repository
 whose newest report was scored under another version is traced again rather than handed the old grade. Version 2
 (6 December 2026) added Footprint (weight 5, taken from Maintainability), stopped counting CI with no reported runs
-as passed, and corrected dead weight to count only paths gone from HEAD.
+as passed, and corrected dead weight to count only paths gone from HEAD. Version 3 (the same day) stopped scoring
+CI success for a repository traced with lent access, and reads CI runs none of which passed or failed (all skipped,
+cancelled or waiting) as not measured rather than 0%.
 
 ## How AI contribution is decided
 
@@ -472,7 +532,7 @@ never fetched through an API: they are read from the one clone.
 | `git clone --bare` | Once per trace. One download, never retried on failure. |
 | Repository facts (REST) | Once per access check. |
 | Last hundred CI runs (REST) | Once per trace. |
-| Plan and usage (REST, GitHub.com only) | One look beside each trace: at most 24 calls to api.github.com. |
+| Plan and usage (REST, GitHub.com only) | One look beside each trace: at most 24 calls to api.github.com (20 in the worst case, packages included). |
 
 On top of that, the host is kept from being asked more than it needs to be:
 
@@ -623,8 +683,10 @@ src/ArkRepoTracer/
   Services/      input parser, access probe, git runner, the host gate (pacing, rate limits, debounce), trace
                  queue and engine, report addresses and store, the host's record of repositories and trace
                  requests (SQLite), charts, AI contribution (the rule book), recommendations, fix-it prompts,
-                 the badge, GitHub's plans (the published allowances), plan and usage (the questions and the
-                 reading of their answers)
+                 the badge, GitHub's plans (the published allowances), plan and usage (the questions, the
+                 reading of their answers, the packages, the findings against the lexicon, the commands
+                 filled in, the record)
+  Lexicon/       the GitHub usage lexicon: problems, signals, causes and resolutions (JSON, embedded)
   Analysis/      history reader, diff scanner, HEAD snapshot, secret rules, report builder and scoring
   Models/        the repository reference and the report
   Views/         Razor pages; charts are inline SVG drawn on the server
@@ -647,7 +709,13 @@ its address and browser, and that text sent by a browser stays text), the
 host gate and the API client against a scripted host (pacing, rate limits, conditional requests, debounce), plan
 and usage against a scripted GitHub (what is asked with and without access, that a private repository seen
 through this host's own token is never shown, what a refusal says to grant, the bill added up, the pace of the
-month, and that the token is kept nowhere), a
+month, and that the token is kept nowhere), the packages step (one list per registry, the version reads, the
+call budget, nothing asked without `read:packages`, a fine-grained token never offered them, a rate limit not read as
+a refusal), storage by repository from the bill, the usage lexicon (every reference resolves, every placeholder is
+declared, it names no account), the findings on an artifact-heavy case and on partial or someone else's view of
+the packages, the commands (a hostile value is never filled in, nothing token-shaped, a delete names only a package
+that fits), the record (only for the browser that holds the look), that nothing of packages or findings reaches a
+stored report, the ledger or a log, the score rule book (bands, coverage, rounding, the cap, the changelog), a
 whole trace from clone to stored report with the clone checked gone, and the whole pipeline over small
 repositories that the tests build themselves (so `git` must be on the PATH). Credential-shaped test values are
 put together at run time; no token-shaped literal is written anywhere in this repository.

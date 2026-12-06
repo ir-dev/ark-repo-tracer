@@ -13,11 +13,19 @@
     var plans = GitHubPlans.For(f.OwnerIsOrg);
     var accountWord = f.OwnerIsOrg ? "organization" : "account";
     var lentButRefused = s.Lent && r.Locked.Count > 0;
+    // Refused by GitHub, and not asked at all because the access lent could not have it (told from its scopes): two things.
+    var refusedCount = r.Locked.Count(a => a.State == AskState.Refused);
+    var notAsked = r.Locked.Where(a => a.State == AskState.Locked).ToList();
+    var lacks = string.Join(", ", notAsked.Select(a => a.Needs).OfType<string>().Distinct()) is { Length: > 0 } l ? l : "what they need";
     var lockedMeters = r.Account.Concat(r.Repository).Count(g => g.Tone == Tone.Locked);
     var expires = Model.Until ?? s.At + UsageLooks.Keep;
     var access = new AccessPanelModel(Purpose.Usage, Model.Approval, Open: !s.Lent && r.Locked.Count > 0, f.OwnerIsOrg, f.Owner, f.FullName,
         Title: lentButRefused ? "Look again with more access" : "Lend read access for one look", GitHub: true);
     string P(double v) => v.ToString("0.#", inv);
+    string Gb(double v) => (v >= 10 ? v.ToString("0", inv) : v >= 1 ? v.ToString("0.#", inv) : v.ToString("0.###", inv)) + " GB";
+    var findings = Model.Findings;
+    // The record carries the plan picked on the page, as the page does, so both say the same.
+    var record = Url.Content($"~/usage/{s.Id}/record.json") + (r.Picked is { } rp ? "?plan=" + Uri.EscapeDataString(rp.Key) : "");
 }
 
 <section class="report-head usage-head">
@@ -60,6 +68,16 @@
             <span><span class="eg" aria-hidden="true"><i></i><s></s></span>Bar: used, out of what the plan includes</span>
             <span><span class="eg mark" aria-hidden="true"><s></s></span>Dark mark: how much of the month has passed. A bar past it is running ahead.</span>
         </div>
+        @if (findings is { Available: true, Findings.Count: > 0 } fs)
+        {
+            <p style="margin-top:14px"><b>@(fs.Findings.Count == 1 ? "One problem" : $"{fs.Findings.Count} problems") the facts point at</b>, worst first:
+                @for (var i = 0; i < fs.Findings.Count && i < 3; i++)
+                {
+                    <a href="#finding-@fs.Findings[i].Problem.Id">@fs.Findings[i].Problem.Title</a>@(i < Math.Min(3, fs.Findings.Count) - 1 ? " · " : "")
+                }
+                @(fs.Findings.Count > 3 ? " · …" : ""). Each comes with every way to fix it, best first.</p>
+        }
+        <p class="small" style="margin-top:10px"><a href="@record" download>Download this as a record</a> <span class="muted">· JSON: the facts, the findings and the commands, filled in. Built when you ask; this host keeps no copy.</span></p>
     </div>
     <partial name="~/Views/Usage/_PlanHealth.cshtml" model="r.Health" />
 
@@ -95,7 +113,9 @@
         <div class="note plain">
             @UsageIcons.Lock
             <div>
-                <p><b>GitHub refused @Fmt.Count(r.Locked.Count, "question") with the access you lent@(lockedMeters > 0 ? $", so {Fmt.Count(lockedMeters, "meter")} stay locked" : "").</b>
+                <p><b>@(refusedCount > 0
+                        ? $"GitHub refused {Fmt.Count(refusedCount, "question")} with the access you lent" + (notAsked.Count > 0 ? $"; {Fmt.Count(notAsked.Count, "more question")} {(notAsked.Count == 1 ? "was" : "were")} not asked, because the access lacks {lacks}" : "")
+                        : $"{Fmt.Count(notAsked.Count, "question")} {(notAsked.Count == 1 ? "was" : "were")} not asked, because the access you lent lacks {lacks}")@(lockedMeters > 0 ? $", so {Fmt.Count(lockedMeters, "meter")} stay locked" : "").</b>
                     Each locked one says what to add. A token cannot be changed in place: create one with the missing permission and look again.</p>
                 <p style="margin-top:10px"><button class="btn small" type="button" data-open-access>Lend different access</button></p>
             </div>
@@ -210,6 +230,64 @@
             </div>
         }
     </section>
+
+    @if (billing is not null)
+    {
+        var storage = r.StorageByRepository;
+        var held = r.HeldNow;
+        <section class="section" id="storage">
+            <header>
+                <h2>Storage by repository</h2>
+                <p>Which repositories hold the shared storage meter this month: Actions artifacts and Packages, from the bill's lines, as averages so far (each repository's GB-hours over the @P(r.HoursGone) hours gone, as GitHub's meter counts them).
+                    @if (held is { } h) { <text>On @h.Day.ToString("d MMMM", inv) the meter held @Gb(h.ActionsGb) of artifacts and @Gb(h.PackagesGb) of packages.</text> }
+                    Packages with no repository are listed as such.</p>
+            </header>
+            <div class="card flat">
+                @if (storage.Count == 0)
+                {
+                    <p class="empty">The bill shows no Actions or Packages storage for this @accountWord this month.</p>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr><th data-sort="s">Repository</th><th class="n" data-sort="n">Artifacts</th><th class="n" data-sort="n">Packages</th><th class="n" data-sort="n">Together</th><th class="n" data-sort="n">Share of the meter</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var x in storage)
+                                {
+                                    <tr>
+                                        <td>@(x.Repository ?? "(no repository)")@if (x.IsThis) { <text> </text><span class="chip fair">this one</span> }</td>
+                                        <td class="n" data-v="@x.ActionsGb.ToString(inv)">@Gb(x.ActionsGb)</td>
+                                        <td class="n" data-v="@x.PackagesGb.ToString(inv)">@Gb(x.PackagesGb)</td>
+                                        <td class="n" data-v="@x.TotalGb.ToString(inv)"><b>@Gb(x.TotalGb)</b></td>
+                                        <td class="n" data-v="@x.Share.ToString(inv)">@Fmt.Pct(x.Share * 100)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <td><b>All</b></td>
+                                    <td class="n"><b>@Gb(storage.Sum(x => x.ActionsGb))</b></td>
+                                    <td class="n"><b>@Gb(storage.Sum(x => x.PackagesGb))</b></td>
+                                    <td class="n"><b>@Gb(storage.Sum(x => x.TotalGb))</b></td>
+                                    <td class="n">100%</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    <partial name="_Packages" model="r" />
+
+    @if (findings is not null)
+    {
+        <partial name="_Findings" model="findings" />
+    }
 
     <section class="section" id="plans">
         <header>
@@ -361,6 +439,7 @@
                         <button class="btn quiet small" type="submit" form="intake">Look again</button>
                     }
                     <a class="btn quiet small" href="~/?repo=@Uri.EscapeDataString(f.FullName)">Trace its history</a>
+                    <a class="btn quiet small" href="@record" download>Download this as a record</a>
                 </p>
                 <form method="post" action="~/usage/@s.Id/forget" style="margin-top:10px">
                     @Html.AntiForgeryToken()

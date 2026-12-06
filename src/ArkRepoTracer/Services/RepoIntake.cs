@@ -30,6 +30,17 @@ public sealed class StartRequest
     public string? Purpose { get; set; }
     /// <summary>For a look: the report page it was asked from, to go back to with plan and usage filled in.</summary>
     public string? Back { get; set; }
+    /// <summary>
+    /// <c>none</c> when the visitor, asked which report they want, chose the one that needs no access. Nothing lent
+    /// is used then, whatever else the request carries. Anything else leaves the choice open.
+    /// </summary>
+    public string? Access { get; set; }
+
+    /// <summary>The word <see cref="Access"/> carries for the report that needs no access.</summary>
+    public const string NoAccess = "none";
+
+    /// <summary>Whether the visitor chose to go on with nothing lent.</summary>
+    public bool ChoseNoAccess => string.Equals(Access?.Trim(), NoAccess, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -40,18 +51,25 @@ public sealed class Intake
 {
     private readonly Func<bool>? _spend;
 
-    internal Intake(Purpose purpose, RepoRef repo, RepoCredential? credential, string mode, Func<bool>? spend)
+    internal Intake(Purpose purpose, RepoRef repo, RepoCredential? credential, string mode, Func<bool>? spend, bool withoutAccess = false)
     {
         Purpose = purpose;
         Repo = repo;
         Credential = credential;
         Mode = mode;
         _spend = spend;
+        WithoutAccess = withoutAccess;
     }
 
     public Purpose Purpose { get; }
     public RepoRef Repo { get; }
     public RepoCredential? Credential { get; }
+
+    /// <summary>
+    /// The visitor was asked which report they want and chose the one without access: the trace goes ahead with what
+    /// anyone may read, and is not stopped to ask again (see <see cref="AccessPlan.AsksFirst"/>).
+    /// </summary>
+    public bool WithoutAccess { get; }
 
     /// <summary>
     /// How the credential came: none | token | device | embedded. "device" is an approval given on GitHub, whether
@@ -82,6 +100,16 @@ public sealed record AccessPlan(RepoCredential? Git, RepoCredential? Api, bool L
 {
     public static AccessPlan For(bool isPublic, RepoCredential? lent, bool gitHubLook) =>
         new(isPublic ? null : lent, gitHubLook ? lent : null, gitHubLook);
+
+    /// <summary>
+    /// Whether a trace stops, once access is checked and before anything is traced, to ask which report the visitor
+    /// wants. Only where there are two: a public GitHub.com repository, which can be traced in full with nothing lent,
+    /// or with access lent once, which adds the owner's plan, usage and packages. Not when access came with the
+    /// request (a token, an approval, a link that carries one), nor once the visitor chose to lend nothing. A private
+    /// repository has one way in, access; a public repository elsewhere has nothing more to show for a token.
+    /// </summary>
+    public static bool AsksFirst(bool isPublic, RepoCredential? lent, bool gitHubLook, bool withoutAccess) =>
+        isPublic && gitHubLook && lent is null && !withoutAccess;
 }
 
 /// <summary>
@@ -106,7 +134,8 @@ public sealed class RepoIntake(RepoReferenceParser parser, GitHubGrants grants)
 
     /// <summary>
     /// Opens an intake, or says why the input cannot be read. Of the credentials a request can carry, one is used:
-    /// a token typed into the form, then a one-time approval on GitHub, then one embedded in the pasted link.
+    /// a token typed into the form, then a one-time approval on GitHub, then one embedded in the pasted link. A
+    /// visitor who chose the report without access gets none of them: an approval is then left unspent.
     /// </summary>
     public Intake? Open(StartRequest request, out string? error)
     {
@@ -115,6 +144,8 @@ public sealed class RepoIntake(RepoReferenceParser parser, GitHubGrants grants)
         if (!parsed.Ok) return null;
         var repo = parsed.Repo!;
         var purpose = Purposes.Parse(request.Purpose);
+
+        if (request.ChoseNoAccess) return new Intake(purpose, repo, null, "none", null, withoutAccess: true);
 
         if (!string.IsNullOrWhiteSpace(request.Token) && request.Token.Length <= MaxToken)
         {

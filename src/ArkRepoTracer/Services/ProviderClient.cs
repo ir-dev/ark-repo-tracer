@@ -344,13 +344,20 @@ public sealed class ProviderClient
         if (runs.Count == 0)
             return new CiSignals { Unread = repo.Provider == RepoProvider.GitHub ? "GitHub reports no completed workflow runs" : "GitLab reports no finished pipelines" };
         var decided = runs.Where(r => r.Outcome is "success" or "failure").ToList();
+        // Runs, but none that passed or failed (all skipped, cancelled, neutral, waiting for approval, or manual): nothing
+        // says how often the pipeline fails, so the success rate is unknown, never 0%.
+        if (decided.Count == 0)
+            return new CiSignals
+            {
+                Unread = (repo.Provider == RepoProvider.GitHub ? "GitHub" : "GitLab") + $" reports {runs.Count} finished run{(runs.Count == 1 ? "" : "s")}, none of which passed or failed (skipped, cancelled or waiting)",
+            };
         var durations = runs.Where(r => r.Minutes is > 0 and < 24 * 60).Select(r => r.Minutes!.Value).OrderBy(m => m).ToList();
         return new CiSignals
         {
             RunsAvailable = true,
             Runs = runs.Count,
-            SuccessPct = decided.Count == 0 ? 0 : 100.0 * decided.Count(r => r.Outcome == "success") / decided.Count,
-            FailurePct = decided.Count == 0 ? 0 : 100.0 * decided.Count(r => r.Outcome == "failure") / decided.Count,
+            SuccessPct = 100.0 * decided.Count(r => r.Outcome == "success") / decided.Count,
+            FailurePct = 100.0 * decided.Count(r => r.Outcome == "failure") / decided.Count,
             MedianMinutes = durations.Count == 0 ? null : Math.Round(durations[durations.Count / 2], 1),
             Recent = runs.Select(r => r.Outcome).Take(60).ToList(),
             Workflows = runs.GroupBy(r => r.Workflow)

@@ -61,6 +61,8 @@ builder.Services.AddSingleton<TraceCoordinator>();
 builder.Services.AddSingleton<GitHubGrants>();
 builder.Services.AddSingleton<UsageLooks>();
 builder.Services.AddSingleton<UsageLookRunner>();
+// The usage lexicon: read from the assembly and checked once. A broken one logs a warning and leaves the findings out.
+builder.Services.AddSingleton<UsageLexicon>();
 // The steps a trace and a look share, before the road forks (IntakeController).
 builder.Services.AddTransient<RepoIntake>();
 builder.Services.AddTransient<PlanUsageService>();
@@ -89,6 +91,9 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 });
 
 var app = builder.Build();
+
+// Read and check the usage lexicon now, so a broken file says so when the host starts, not on a visitor's page.
+app.Services.GetRequiredService<UsageLexicon>();
 
 if (app.Configuration.GetValue("Tracer:TrustForwardedHeaders", false)) app.UseForwardedHeaders();
 

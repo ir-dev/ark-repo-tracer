@@ -1,0 +1,113 @@
+@model UsageFindings
+@* The usage lexicon's problems, held against this look: worst first, each with the evidence that raised it, the causes
+   it points at, what could not be read and why, and every resolution in the lexicon's order with its commands filled
+   in where that was safe. Built for this page and the browser that asked; never stored, logged or put in a report. *@
+@{
+    var placeholders = Model.Lexicon?.Placeholders ?? new Dictionary<string, string>();
+    string StateCss(SignalState s) => s switch { SignalState.Bad => "bad", SignalState.Warn => "warn", SignalState.Clear => "good", _ => "" };
+}
+<section class="section" id="findings">
+    <header>
+        <h2>What the facts point at</h2>
+        <p>The problems of the GitHub usage lexicon@(Model.Lexicon is { } lex ? $" (version {lex.Version}, checked {lex.Checked})" : "") that what this look measured points at, worst first:
+            the evidence, the likely causes, and every resolution, best first. Commands are filled in for this account where each value passed a strict check; a command that deletes names a package only when that resolution's own check found it (a package of an archived repository, say), and never a fork in place of this repository. Anything left is marked <mark class="fill">fill in</mark>.
+            The app ran none of them and changed nothing on GitHub. <a href="~/method/usage">How findings are drawn</a></p>
+    </header>
+
+    @if (!Model.Available)
+    {
+        <div class="note warn"><div><p>@Model.Unavailable</p></div></div>
+    }
+    else
+    {
+        @if (Model.Culprit is { } culprit)
+        {
+            <div class="note plain">
+                @UsageIcons.None
+                <div><p><b>The shared storage meter: @(culprit == "artifacts" ? "Actions artifacts are" : "private Packages are") the half to work on.</b> @Model.CulpritWhy</p></div>
+            </div>
+        }
+        @if (Model.Findings.Count == 0)
+        {
+            <div class="note good">
+                <div><p><b>Nothing measured points at a problem of the lexicon.</b>@(Model.NotRead.Count > 0 ? " Some checks could not be read: what more access would show is listed below." : "")</p></div>
+            </div>
+        }
+
+        <div class="stack findings">
+            @for (var i = 0; i < Model.Findings.Count; i++)
+            {
+                var f = Model.Findings[i];
+                var p = f.Problem;
+                var bad = f.Tone == Tone.Bad;
+                <article class="card tone @(bad ? "bad" : "warn") finding" id="finding-@p.Id">
+                    <div class="card-head">
+                        <div>
+                            <h3>@p.Title <span class="chip @(bad ? "bad" : "warn")">@(bad ? "Act on it" : "Watch")</span></h3>
+                            <p>@p.Summary</p>
+                        </div>
+                        <a class="small" href="~/method/usage#problem-@p.Id">In the lexicon</a>
+                    </div>
+
+                    <h4 style="margin-top:14px">Evidence</h4>
+                    <ul class="plain-list evidence">
+                        @foreach (var e in f.Evidence)
+                        {
+                            <li><span class="chip @StateCss(e.State)">@UsageFindings.Word(e.State)</span> <b>@e.Signal.What.</b> @e.Text</li>
+                        }
+                    </ul>
+
+                    @if (f.Causes.Count > 0)
+                    {
+                        <h4 style="margin-top:14px">Likely causes</h4>
+                        <ul class="plain-list">
+                            @foreach (var cause in f.Causes) { <li><b>@cause.Title.</b> <span class="muted">@cause.Detail</span></li> }
+                        </ul>
+                    }
+
+                    @if (f.NotRead.Count > 0)
+                    {
+                        <h4 style="margin-top:14px">Not read</h4>
+                        <ul class="plain-list small">
+                            @foreach (var e in f.NotRead) { <li><b>@e.Signal.What:</b> not read: <span class="muted">@(e.Needs ?? "needs more access")</span></li> }
+                        </ul>
+                    }
+                    @if (f.Clear.Count > 0 || f.NotMeasured.Count > 0)
+                    {
+                        <details class="more">
+                            <summary>@(f.Clear.Count > 0 ? $"{Fmt.Count(f.Clear.Count, "check")} clear" : "")@(f.Clear.Count > 0 && f.NotMeasured.Count > 0 ? ", " : "")@(f.NotMeasured.Count > 0 ? $"{Fmt.Count(f.NotMeasured.Count, "check")} this app cannot make" : "")</summary>
+                            <ul class="plain-list small" style="margin-top:6px">
+                                @foreach (var e in f.Clear) { <li><span class="chip good">clear</span> <b>@e.Signal.What.</b> @e.Text</li> }
+                                @foreach (var e in f.NotMeasured) { <li><span class="chip">not measured here</span> @e.Signal.What <span class="muted">(@e.Signal.Measure)</span></li> }
+                            </ul>
+                        </details>
+                    }
+
+                    <h4 style="margin-top:16px">Resolutions, best first</h4>
+                    <div class="recs">
+                        @for (var j = 0; j < f.Resolutions.Count; j++)
+                        {
+                            var res = f.Resolutions[j];
+                            var view = new ResolutionView(res.Resolution, res.Commands, res.Sources, "f" + (i + 1) + "-r" + (j + 1), j + 1, res.Fits, res.Applies, placeholders, true);
+                            <partial name="~/Views/Usage/_Resolution.cshtml" model="view" />
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+
+        @if (Model.NotRead.Count > 0)
+        {
+            <div class="card flat" style="margin-top:14px" id="not-read">
+                <h3>What more access would show</h3>
+                <p class="muted small" style="margin-top:4px">Checks of problems not reported above that could not be read. None of them is taken as fine.</p>
+                <ul class="plain-list" style="margin-top:10px">
+                    @foreach (var g in Model.NotRead.GroupBy(e => e.Needs ?? "Not read"))
+                    {
+                        <li><b>@g.Key.</b> <span class="muted small">@string.Join("; ", g.Select(e => e.Signal.What).Distinct()) (@string.Join(", ", g.Select(e => e.Problem.Title).Distinct()))</span></li>
+                    }
+                </ul>
+            </div>
+        }
+    }
+</section>
