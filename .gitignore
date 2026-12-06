@@ -431,3 +431,4 @@ appsettings.Local.json
 appsettings.*.local.json
 # Deployment secrets (written by the GitHub Actions deploy from a secret)
 appsettings.deploy.json
+.DS_Store
