@@ -10,6 +10,11 @@ concurrency: deploy
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # This app's own site folder on the FTP host. Not a secret, and kept here on purpose: the host
+      # holds every site side by side (the Ark IdP is ark-oauth-idp.immanuel.co/), so a mistyped
+      # secret would upload this app over another live site.
+      FTP_SERVER_DIR: ark-repo-tracer.immanuel.co/
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +34,29 @@ jobs:
       - name: Publish
         run: dotnet publish src/ArkRepoTracer/ArkRepoTracer.csproj -c Release -o publish
 
+      # The FTP host resets the FTPS data connection when asked for a file that does not exist, and
+      # FTP-Deploy-Action (basic-ftp) treats that reset as fatal. Its first publish asks for the
+      # missing .ftp-deploy-sync-state.json, so it fails with "ECONNRESET (data socket)" every time.
+      # Seed an empty state when there is none: the action then uploads everything and writes the
+      # real state at the end, so later runs only send what changed.
+      - name: Seed FTP sync state (first publish only)
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          url="ftp://$FTP_SERVER/$FTP_SERVER_DIR"
+          listing=$(curl -sS --ssl-reqd --user "$FTP_USERNAME:$FTP_PASSWORD" --list-only "$url")
+          if printf '%s\n' "$listing" | tr -d '\r' | grep -qxF .ftp-deploy-sync-state.json; then
+            echo "Sync state found on the server."
+          else
+            printf '{"description":"Seeded by deploy.yml","version":"1.0.0","generatedTime":%s,"data":[]}' \
+              "$(date +%s000)" > "$RUNNER_TEMP/sync-state.json"
+            curl -sS --ssl-reqd --user "$FTP_USERNAME:$FTP_PASSWORD" \
+              -T "$RUNNER_TEMP/sync-state.json" "${url}.ftp-deploy-sync-state.json"
+            echo "Seeded an empty sync state: this run uploads everything."
+          fi
+
       - name: Upload over FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
@@ -37,7 +65,7 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           protocol: ftps
           local-dir: publish/
-          server-dir: ${{ secrets.FTP_SERVER_DIR }}
+          server-dir: ${{ env.FTP_SERVER_DIR }}
           # Keep runtime data (SQLite, reports, clones) across deploys.
           exclude: |
             **/App_Data/**
