@@ -18,6 +18,15 @@
     var checks = card.Factors.Where(IsCheck).ToList();
     var notes = card.Factors.Where(f => !IsCheck(f)).ToList();
     string Icon(string tone) => tone switch { "good" => "✓", "neutral" => "·", _ => "!" };
+    // What a variable's value comes from, in a few words, by the access the lexicon says it needs.
+    string Reads(string needs) => needs switch
+    {
+        "plan:read" => "the plan",
+        "user" => "the bill",
+        "repo" => "the artifacts",
+        "read:packages" => "the packages",
+        _ => "this look",
+    };
     (string Css, string Text)? Undo(string reversible) => reversible switch
     {
         "no" => ("bad", "Cannot be undone"),
@@ -39,7 +48,7 @@
         var id = $"plan-advice-{i + 1}";
         <section class="advice @(a.Tone == "bad" ? "bad" : "warn")" id="@id" aria-labelledby="@(id)-title">
             <h4>What to do</h4>
-            <p class="advice-title" id="@(id)-title">@e.Title</p>
+            <p class="advice-title" id="@(id)-title">@UsageLexicon.Inline(e.Title, a.Text)</p>
             @if (a.Facts.Count > 0)
             {
                 <ul class="plain-list advice-facts">
@@ -53,8 +62,8 @@
                     var undo = Undo(s.Resolution.Reversible);
                     <li>
                         <div>
-                            <b>@UsageLexicon.Inline(s.Step.Do)</b>
-                            <p>@UsageLexicon.Inline(s.Step.How)</p>
+                            <b>@UsageLexicon.Inline(s.Step.Do, a.Text)</b>
+                            <p>@UsageLexicon.Inline(s.Step.How, a.Text)</p>
                             <p class="advice-more">
                                 <a href="@href">@(s.Anchor is null ? "Full steps in the lexicon" : "Full steps and commands")</a>
                                 @if (undo is { } u) { <span class="chip @u.Css">@u.Text</span> }
@@ -63,11 +72,25 @@
                     </li>
                 }
             </ol>
-            <p class="small advice-expect"><b>What to expect.</b> @UsageLexicon.Inline(e.Expect)</p>
+            <p class="small advice-expect"><b>What to expect.</b> @UsageLexicon.Inline(e.Expect, a.Text)</p>
             <details class="more">
                 <summary>Why this happens</summary>
-                <p class="small" style="margin-top:4px;color:var(--ink-2)">@UsageLexicon.Inline(e.Why)</p>
+                <p class="small" style="margin-top:4px;color:var(--ink-2)">@UsageLexicon.Inline(e.Why, a.Text)</p>
             </details>
+            @{
+                var (used, filled) = a.Personal;
+                // What stayed in general words, by what it would have taken to know it: never a claim about why.
+                var left = used.Except(filled).GroupBy(v => a.Text.Variables.TryGetValue(v, out var d) ? Reads(d.Needs) : "this look").ToList();
+            }
+            @if (used.Count > 0)
+            {
+                <p class="muted small advice-personal">
+                    @(filled.Count == 0 ? "None of the values these words use came from this look."
+                      : used.Count == 1 ? "Made for this account: the one value these words use came from this look; it is marked."
+                      : $"Made for this account: {(filled.Count == used.Count ? $"all {Fmt.N(used.Count)}" : $"{Fmt.N(filled.Count)} of the {Fmt.N(used.Count)}")} values these words use came from this look; {(filled.Count == 1 ? "it is" : "they are")} marked.")
+                    @if (left.Count > 0) { <text>@Fmt.N(used.Count - filled.Count) more stay in general words, because this look did not read them or found none (@string.Join(", ", left.Select(g => $"{g.Key}: {g.Count()}"))).</text> }
+                </p>
+            }
             <p class="muted small" style="margin-top:8px">From the GitHub usage lexicon (<a href="~/method/usage#recommendation-@e.Id">@e.Id</a>). The app ran nothing and changed nothing on GitHub.</p>
         </section>
     }

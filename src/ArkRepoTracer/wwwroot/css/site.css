@@ -508,6 +508,10 @@ h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; text-transform: upperca
 .advice-steps p { margin-top: 3px; font-size: 14px; color: var(--ink-2); }
 .advice-steps .advice-more { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
 .advice-expect { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* A value the look filled into the lexicon's words, and, on the lexicon's page, a variable as written. */
+span.yours { font-weight: 650; color: var(--ink); background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
+span.var { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; font-size: 0.875em; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 3px; cursor: help; }
+.advice-personal { margin-top: 10px; }
 @media (max-width: 560px) { .plan-factors li { grid-template-columns: 18px minmax(0, 1fr); } .plan-factors .num { grid-column: 2; text-align: left; } }
 
 .gauges { align-items: stretch; }

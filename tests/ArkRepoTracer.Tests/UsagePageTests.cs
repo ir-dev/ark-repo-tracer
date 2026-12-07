@@ -213,7 +213,7 @@ public sealed class UsagePageTests : IAsyncLifetime
 
         Assert.DoesNotContain("GitHub refused", text);
         Assert.Contains("1 question was not asked, because the access you lent lacks read:packages", text);
-        Assert.Contains("up to about twenty read requests", text);                          // what one look may ask, as it is
+        Assert.Contains("up to about thirty read requests", text);                          // what one look may ask, as it is
         Assert.DoesNotContain("about a dozen", text);
     }
 
@@ -245,5 +245,56 @@ public sealed class UsagePageTests : IAsyncLifetime
 
         var (_, score, _) = await Get("/method/score");
         Assert.Contains("href=\"/method/usage\"", score);
+    }
+
+    [Fact]
+    public async Task With_the_bill_the_page_names_where_to_start_how_long_it_is_kept_and_fills_the_advice_in()
+    {
+        var ownerKey = GitHubGrants.NewHandle();
+        var (look, _) = await AccountTargetsTests.AccountWide(ownerKey);
+        _looks.Put(look);
+
+        var (status, html, _) = await Get($"/usage/{look.Id}", ownerKey);
+        var text = WebUtility.HtmlDecode(html);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        // Where to start: the account's other repository, its artifacts by what deleting them spares, the packages by repository.
+        Assert.Contains("id=\"targets\"", html);
+        Assert.Contains("Artifacts, by what deleting them now spares", text);
+        Assert.Contains("<code>nightly-#</code>", html);
+        Assert.Contains(">left behind</span>", html);
+        Assert.Contains("Package storage, by repository", text);
+        Assert.Contains("<b>lib-core</b>", html);
+        // How long it is kept: each repository's setting, the expiry schedule, packages until deleted, the bill's history.
+        Assert.Contains("id=\"retention\"", html);
+        Assert.Contains("How long it is kept", text);
+        Assert.Contains("at most 400 days", text);
+        Assert.Contains("Left alone, 100 MB of the", text);
+        Assert.Contains("GitHub never expires a package version", text);
+        Assert.Contains("only the past 24 months", text);
+        // Storage by repository: what each held on the latest whole day, and the change since the 1st.
+        Assert.Contains("Held 4 Dec", text);
+        Assert.Contains("Since 1 Dec", text);
+        Assert.Contains("+5 GB", text);
+        // The advice, made for the account: its values marked, and how many came from the look.
+        Assert.Contains("starting in <span class=\"yours\" title=\"From this look\">acme/api</span>", html);
+        Assert.Contains("values these words use came from this look; they are marked.", text);
+        Assert.DoesNotContain("{top_artifact_repo}", html);
+        Assert.DoesNotContain("evil/other/actions", html);
+    }
+
+    [Fact]
+    public async Task The_lexicon_page_lists_every_variable_and_shows_them_in_the_recommendations_as_written()
+    {
+        var (status, html, _) = await Get("/method/usage");
+        var text = WebUtility.HtmlDecode(html);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("id=\"variables\"", html);
+        Assert.Contains("What a recommendation fills in", text);
+        foreach (var id in UsageVariables.Known) Assert.Contains($"id=\"variable-{id}\"", html);
+        Assert.Contains("<span class=\"var\"", html);
+        Assert.Contains(">{top_artifact_repo}</span>", html);
+        Assert.Contains("unless the repository with the most artifact storage was read to keep new artifacts 14 days or less", text);
     }
 }

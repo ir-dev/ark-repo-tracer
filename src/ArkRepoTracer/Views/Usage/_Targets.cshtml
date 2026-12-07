@@ -1,0 +1,133 @@
+@model UsageReading
+@* Where to start: the storage pinned down to the repository, the artifact name and the package. The bill says how much
+   each repository holds; the artifacts read say what is in it and when it goes on its own; the package list names the
+   billed packages of each repository. GitHub gives no package size, so a package is named by its repository's measured
+   storage and its versions, never by a size made up for it. In memory for this page only: never stored, logged or reported. *@
+@{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var s = Model.Snapshot;
+    var t = Model.Targets;
+    var bill = s.Billing is not null;
+    var held = Model.HeldNow;
+    var notRead = s.AccountRepos.Where(x => x.Artifacts is null).ToList();
+    string Gb(double v) => (v >= 10 ? v.ToString("0", inv) : v >= 1 ? v.ToString("0.#", inv) : v.ToString("0.###", inv)) + " GB";
+    string Day(DateTimeOffset? d) => d is { } v ? v.UtcDateTime.ToString(v.UtcDateTime.Year == s.At.UtcDateTime.Year ? "d MMM" : "d MMM yyyy", inv) : "—";
+    string Change(double? from, double? to) => from is { } a && to is { } b
+        ? Math.Abs(b - a) < 0.0005 ? "no change" : (b > a ? "+" : "−") + Gb(Math.Abs(b - a))
+        : "—";
+}
+@if (t.Artifacts.Count > 0 || t.PackageRepos.Count > 0 || notRead.Count > 0)
+{
+    <section class="section" id="targets">
+        <header>
+            <h2>Where to start</h2>
+            <p>What holds the storage, named down to the artifact and the package, and what deleting it now would spare.
+                @(bill ? "The bill measures each repository's storage exactly; the artifacts read say what is in it and when it goes on its own." : "Without the bill, only this repository's artifacts are known: lend access that reads the bill to see the whole account.")
+                GitHub gives no size for a package, so packages are named by their repository's measured storage and their versions.</p>
+        </header>
+
+        @if (t.Artifacts.Count > 0)
+        {
+            <div class="card flat">
+                <div class="card-head">
+                    <div>
+                        <h3>Artifacts, by what deleting them now spares</h3>
+                        <p>Each name pattern (digits set aside as #) in @(t.ArtifactRepos.Count(r => r.Counts) == 1 ? "the repository read" : $"the {t.ArtifactRepos.Count(r => r.Counts)} repositories read"), ranked by the storage it would still hold before it expires on its own: its size times the days it has left.
+                            A deletion stops the count rising from then on; it never takes back hours already counted.</p>
+                    </div>
+                </div>
+                <div class="table-wrap" style="margin-top:12px">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th data-sort="s">Repository</th><th data-sort="s">Name pattern</th><th class="n" data-sort="n">Live</th>
+                                <th data-sort="s">Last uploaded</th><th data-sort="s">Stays until</th><th class="n" data-sort="n">Spared by deleting now</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var a in t.Artifacts)
+                            {
+                                var g = a.Group;
+                                <tr>
+                                    <td>@a.Repository@if (a.IsThis) { <text> </text><span class="chip fair">this one</span> }</td>
+                                    <td><code>@g.Pattern</code>@if (a.Leftover) { <text> </text><span class="chip warn" title="Nothing has uploaded it for @PlanUsageService.RecentDays days or more">left behind</span> }</td>
+                                    <td class="n" data-v="@g.LiveBytes">@Fmt.Bytes(g.LiveBytes) <small class="muted">in @Fmt.Count(g.Live, "artifact")</small></td>
+                                    <td data-v="@(g.NewestUpload?.ToString("o", inv) ?? "")">@Day(g.NewestUpload)</td>
+                                    <td data-v="@(g.LastExpiry?.ToString("o", inv) ?? "")">@Day(g.LastExpiry)</td>
+                                    <td class="n" data-v="@a.SparedGbMonths.ToString(inv)">@(a.SparedGbMonths >= 0.0005 ? "≈ " + a.SparedGbMonths.ToString(a.SparedGbMonths >= 10 ? "0" : a.SparedGbMonths >= 1 ? "0.#" : "0.###", inv) + " GB-months" : "little")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="muted small" style="margin-top:10px">A GB-month is a GB kept for a month, the unit GitHub's storage price is set in. The newest @Fmt.N(100 * PlanUsageService.ArtifactPages) artifacts of this repository are read, and the newest 100 of each other one, so a repository with more holds at least this much.
+                    The commands under each finding list what they would delete before anything is deleted.</p>
+            </div>
+        }
+
+        @if (notRead.Count > 0)
+        {
+            <div class="note plain" style="margin-top:12px">
+                @UsageIcons.None
+                <div>
+                    @foreach (var x in notRead)
+                    {
+                        <p><b>@x.FullName</b> holds @Gb(x.ActionsGbHours / Model.HoursGone) of artifacts on average this month. @x.Note</p>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (t.PackageRepos.Count > 0)
+        {
+            var listed = s.Packages is not null;
+            <div class="card flat" style="margin-top:12px">
+                <div class="card-head">
+                    <div>
+                        <h3>Package storage, by repository</h3>
+                        <p>Which repositories the bill puts the Packages storage on, and the billed private packages linked to each, most versions first.
+                            @(listed ? "The estimate is the package's share of its repository's versions, times the storage measured: versions can differ greatly in size." : "The packages themselves were not read, so none is named.")</p>
+                    </div>
+                </div>
+                <div class="table-wrap" style="margin-top:12px">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th data-sort="s">Repository</th><th class="n" data-sort="n">Average this month</th><th class="n" data-sort="n">Share</th>
+                                @if (held is { } hh) { <th class="n" data-sort="n">Held @hh.Day.ToString("d MMM", inv)</th> }
+                                @if (Model.StartDay is { } sd) { <th class="n" data-sort="n">Since @sd.ToString("d MMM", inv)</th> }
+                                <th>Billed private packages</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var p in t.PackageRepos)
+                            {
+                                <tr>
+                                    <td>@(p.Repository ?? "(no repository)")@if (p.IsThis) { <text> </text><span class="chip fair">this one</span> }</td>
+                                    <td class="n" data-v="@p.AverageGb.ToString(inv)"><b>@Gb(p.AverageGb)</b></td>
+                                    <td class="n" data-v="@p.Share.ToString(inv)">@Fmt.Pct(p.Share * 100)</td>
+                                    @if (held is not null) { <td class="n" data-v="@((p.HeldGb ?? -1).ToString(inv))">@(p.HeldGb is { } ph ? Gb(ph) : "—")</td> }
+                                    @if (Model.StartDay is not null) { <td class="n" data-v="@(((p.HeldGb ?? 0) - (p.StartGb ?? 0)).ToString(inv))">@Change(p.StartGb, p.HeldGb)</td> }
+                                    <td>
+                                        @if (!listed) { <span class="muted">not read</span> }
+                                        else if (p.Packages.Count == 0) { <span class="muted">none listed@(Model.PackagesHidden is null ? "" : " to this token")</span> }
+                                        else
+                                        {
+                                            @for (var i = 0; i < p.Packages.Count && i < 3; i++)
+                                            {
+                                                var k = p.Packages[i];
+                                                var est = Model.EstimateGb(k);
+                                                <div><b>@k.Name</b> <small class="muted">@k.Type · @Fmt.Count(k.VersionCount, "version")@(est is { } e ? $" · ≈ {Gb(e)}" : "")</small></div>
+                                            }
+                                            @if (p.Packages.Count > 3) { <small class="muted">and @Fmt.N(p.Packages.Count - 3) more</small> }
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </section>
+}

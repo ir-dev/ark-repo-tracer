@@ -1,8 +1,8 @@
 {
   "name": "ARK GitHub usage lexicon",
-  "version": 2,
+  "version": 3,
   "checked": "2026-12-06",
-  "about": "This file is the knowledge base the ARK repo tracer web app ships to explain GitHub usage problems: the shared storage meter (Actions artifacts plus private Packages), package storage, artifacts, Actions cache, Actions compute, Packages data transfer, Git LFS, repository size and overage. The app reads it at runtime. It matches what it measures read-only (billing usage rows, the package inventory, live artifact sizes) against each problem's signals, then shows the likely causes and the ranked resolutions with their impact, effort, risk, reversibility and the access each one needs. For a meter that is over, or close to it, a recommendation says in plain words which few resolutions to do first, in order, and what to expect after. It always starts by telling which half of the shared meter is to blame, because a 'package storage' warning can be entirely artifacts. Every figure comes from research checked on 2026-12-06; where the sources disagree or are silent, a caveat says so. Commands use the placeholders below, which the app fills in before showing them, and never contain a token or an account name. The app never deletes, publishes or changes anything itself, and it never sends a token to a package registry: destructive commands are shown for the account owner to review and run, marked DESTRUCTIVE, with dry runs first wherever the tool offers one, and registry size reads are marked owner-run only.",
+  "about": "This file is the knowledge base the ARK repo tracer web app ships to explain GitHub usage problems: the shared storage meter (Actions artifacts plus private Packages), package storage, artifacts, Actions cache, Actions compute, Packages data transfer, Git LFS, repository size and overage. The app reads it at runtime. It matches what it measures read-only (billing usage rows, the package inventory, live artifact sizes) against each problem's signals, then shows the likely causes and the ranked resolutions with their impact, effort, risk, reversibility and the access each one needs. For a meter that is over, or close to it, a recommendation says in plain words which few resolutions to do first, in order, and what to expect after. It always starts by telling which half of the shared meter is to blame, because a 'package storage' warning can be entirely artifacts. Every figure comes from research checked on 2026-12-06; where the sources disagree or are silent, a caveat says so. A recommendation's words may use the variables below, written {name}: the app fills each from what a look measured, so the advice names the account's own repository, artifacts, package and dates; where a look does not know one, or found none, the words read the variable's own 'otherwise' wording, which must read true either way. Commands use the placeholders below, which the app fills in before showing them, and never contain a token or an account name. The app never deletes, publishes or changes anything itself, and it never sends a token to a package registry: destructive commands are shown for the account owner to review and run, marked DESTRUCTIVE, with dry runs first wherever the tool offers one, and registry size reads are marked owner-run only.",
   "placeholders": {
     "{owner}": "account or organization login",
     "{owner_api}": "users/{owner} or orgs/{owner}",
@@ -12,6 +12,158 @@
     "{repo}": "owner/repo",
     "{version_id}": "numeric version id"
   },
+  "variables": [
+    {
+      "id": "owner",
+      "means": "The account or organization the repository belongs to, as @login (@acme).",
+      "otherwise": "the account",
+      "needs": "none"
+    },
+    {
+      "id": "account_kind",
+      "means": "What kind of account it is: personal account or organization.",
+      "otherwise": "account",
+      "needs": "none"
+    },
+    {
+      "id": "repo",
+      "means": "The repository looked at, as owner/name (acme/app).",
+      "otherwise": "this repository",
+      "needs": "none"
+    },
+    {
+      "id": "reset_date",
+      "means": "The day the month's included usage starts again: the 1st of next month (1 January).",
+      "otherwise": "the 1st of next month",
+      "needs": "none"
+    },
+    {
+      "id": "days_left",
+      "means": "How long until then (26 days).",
+      "otherwise": "the rest of the month",
+      "needs": "none"
+    },
+    {
+      "id": "plan",
+      "means": "The plan, as GitHub named it, or as picked on the page and marked as the pick (GitHub Pro).",
+      "otherwise": "your plan",
+      "needs": "plan:read"
+    },
+    {
+      "id": "included_storage",
+      "means": "The Actions and Packages storage the plan includes for the whole month (2 GB).",
+      "otherwise": "a set amount",
+      "needs": "plan:read"
+    },
+    {
+      "id": "storage_average",
+      "means": "Actions and Packages storage this month as GitHub's meter counts it: the average held so far (3.1 GB).",
+      "otherwise": "the month's average",
+      "needs": "user"
+    },
+    {
+      "id": "storage_held",
+      "means": "What the account held on the latest whole day of the bill (4.2 GB).",
+      "otherwise": "what it holds now",
+      "needs": "user"
+    },
+    {
+      "id": "artifacts_share",
+      "means": "Actions artifacts' part of the shared storage this month (82%).",
+      "otherwise": "part",
+      "needs": "user"
+    },
+    {
+      "id": "packages_share",
+      "means": "Private packages' part of the shared storage this month (18%).",
+      "otherwise": "part",
+      "needs": "user"
+    },
+    {
+      "id": "used_up_date",
+      "means": "The day this month's average uses up what the plan includes, given only when that day is still ahead and before the month ends (14 December).",
+      "otherwise": "the allowance is used up",
+      "needs": "user"
+    },
+    {
+      "id": "top_artifact_repo",
+      "means": "The repository this month's bill puts the most Actions artifact storage on, as owner/name.",
+      "otherwise": "the private repository with the most artifact storage",
+      "needs": "user"
+    },
+    {
+      "id": "top_artifact_repo_share",
+      "means": "That repository's part of the artifact storage (71%).",
+      "otherwise": "the largest part",
+      "needs": "user"
+    },
+    {
+      "id": "top_package_repo",
+      "means": "The repository this month's bill puts the most Packages storage on, as owner/name; packages linked to no repository are set aside.",
+      "otherwise": "the repository with the most package storage",
+      "needs": "user"
+    },
+    {
+      "id": "top_package_repo_share",
+      "means": "That repository's part of the Packages storage (64%).",
+      "otherwise": "the largest part",
+      "needs": "user"
+    },
+    {
+      "id": "artifact_retention",
+      "means": "How long new artifacts are kept in the repository with the most artifact storage: its setting when it was read (90 days), else as told from its newest artifacts (about 90 days).",
+      "otherwise": "what it is now (90 days unless it was lowered)",
+      "needs": "repo"
+    },
+    {
+      "id": "largest_artifact",
+      "means": "In the repository with the most artifact storage, the live artifacts whose deletion now would spare the most storage: their name pattern, digits shown as #, with size and count (build-# (1.2 GB in 40 artifacts)).",
+      "otherwise": "the largest and oldest",
+      "needs": "repo"
+    },
+    {
+      "id": "leftover_artifact",
+      "means": "In that repository, the largest live artifacts nothing has uploaded for 14 days or more, so their workflow no longer uploads them: name pattern and size (nightly-# (300 MB)). Never the same as largest_artifact.",
+      "otherwise": "anything whose workflow no longer uploads it",
+      "needs": "repo"
+    },
+    {
+      "id": "leftover_artifact_until",
+      "means": "The day the last of those expires on its own (3 March).",
+      "otherwise": "it expires",
+      "needs": "repo"
+    },
+    {
+      "id": "expiring_week",
+      "means": "Live artifacts of the repositories read that expire on their own within 7 days (300 MB, or nothing).",
+      "otherwise": "part of what is stored",
+      "needs": "repo"
+    },
+    {
+      "id": "top_package",
+      "means": "The billed private package to look at first: the one with the most versions in the repository with the most package storage, else the billed private package with the most versions (acme-api).",
+      "otherwise": "the private package with the most versions",
+      "needs": "read:packages"
+    },
+    {
+      "id": "top_package_versions",
+      "means": "How many versions that package keeps (312 versions).",
+      "otherwise": "many versions",
+      "needs": "read:packages"
+    },
+    {
+      "id": "top_package_oldest",
+      "means": "The day that package's oldest active version was published, given only when all of its versions were read (4 March 2024).",
+      "otherwise": "the day it was published",
+      "needs": "read:packages"
+    },
+    {
+      "id": "public_repo_package",
+      "means": "A private package linked to a public repository, which could be made public and free (web-ui).",
+      "otherwise": "a private package whose repository is public",
+      "needs": "read:packages"
+    }
+  ],
   "sources": [
     {
       "id": "gh-billing-packages",
@@ -4984,25 +5136,25 @@
       "problem": "storage.shared.over-plan",
       "for": "artifacts",
       "title": "Free the storage your Actions artifacts take",
-      "why": "Artifacts are the files a workflow saves with `actions/upload-artifact`: builds, test reports, logs. In private repositories they draw on the same storage allowance as private packages. An upload step that sets no `retention-days` keeps each file for 90 days, so a workflow that uploads on every push fills the allowance fast, and files from workflows you have since changed stay until they expire. Artifacts of public repositories are treated as free.",
+      "why": "Artifacts are the files a workflow saves with `actions/upload-artifact`: builds, test reports, logs. In private repositories they draw on the same storage allowance as private packages, and this month they hold {artifacts_share} of it. An upload step that sets no `retention-days` keeps each file for 90 days, so a workflow that uploads on every push fills the allowance fast, and files from workflows you have since changed stay until they expire. Artifacts of public repositories are treated as free.",
       "steps": [
         {
-          "do": "Delete the artifacts you no longer need",
-          "how": "This is the only way to free storage already used: a shorter retention applies to new uploads only. In each private repository open Actions, open a run, and remove its files under Artifacts with the bin icon, largest and oldest first. To clear many at once, the commands list what they would delete before anything is deleted. Deleted artifacts cannot be restored.",
+          "do": "Delete the artifacts you no longer need, starting in {top_artifact_repo}",
+          "how": "This is the only way to free storage already used: a shorter retention applies to new uploads only. Open the Actions tab of {top_artifact_repo}, open a run, and remove its files under Artifacts with the bin icon. Go for {largest_artifact} first, and {leftover_artifact}: nothing uploads it any more, yet it stays until {leftover_artifact_until}. To clear many at once, the commands list what they would delete before anything is deleted. Deleted artifacts cannot be restored.",
           "resolution": "artifacts.delete-existing",
           "when": "always"
         },
         {
-          "do": "Keep new artifacts for days, not 90",
-          "how": "In each private repository open Settings, then Actions, then General, and lower the artifact and log retention to 7 days, or whatever suits you. Every upload that sets no `retention-days` of its own follows it. It also shortens how long logs, checks and workflow runs are kept.",
+          "do": "Keep new artifacts for days, not months",
+          "how": "In {top_artifact_repo} open Settings, then Actions, then General, and lower the artifact and log retention from {artifact_retention} to 7 days, or whatever suits you; then do the same in each private repository that uploads. Every upload that sets no `retention-days` of its own follows it. It also shortens how long logs, checks and workflow runs are kept.",
           "resolution": "artifacts.repo-default-retention",
-          "when": "always"
+          "when": "retention-setting-long"
         },
         {
           "do": "Give each upload step a short retention",
-          "how": "In the workflow files, add `retention-days: 7` (or fewer) to every `actions/upload-artifact` step, and `retention-days: 1` to files that only pass from one job to the next. Keep longer retention for release builds only.",
+          "how": "In the workflow files of {top_artifact_repo}, and of any other private repository that uploads, add `retention-days: 7` (or fewer) to every `actions/upload-artifact` step, and `retention-days: 1` to files that only pass from one job to the next. Keep longer retention for release builds only.",
           "resolution": "artifacts.set-retention-days",
-          "when": "always"
+          "when": "retention-in-force-long"
         },
         {
           "do": "Stop uploading on every pull request",
@@ -5018,12 +5170,12 @@
         },
         {
           "do": "Or let the month run out",
-          "how": "If nothing urgent is blocked, leave it: the count starts again on the 1st. With the steps above done, next month starts inside the allowance.",
+          "how": "If nothing urgent is blocked, leave it: the count starts again on {reset_date}, with {days_left} to go. With the steps above done, next month starts inside the allowance.",
           "resolution": "billing.wait-for-reset",
           "when": "month-over"
         }
       ],
-      "expect": "The figure is this month's average, counted hour by hour: a deletion stops it rising but does not take back the hours already counted. GitHub recalculates usage 6 to 12 hours after a change (some people report days), and the count starts again on the 1st of each month.",
+      "expect": "The figure is this month's average, counted hour by hour: a deletion stops it rising but does not take back the hours already counted. GitHub recalculates usage 6 to 12 hours after a change (some people report days), and the count starts again on {reset_date}. Left alone, artifacts go only when they expire: within a week, {expiring_week} expires on its own.",
       "sources": [
         "gh-billing-actions",
         "gh-remove-artifacts",
@@ -5038,23 +5190,23 @@
       "problem": "storage.shared.over-plan",
       "for": "packages",
       "title": "Free the storage your private packages take",
-      "why": "Every version of a private npm, NuGet, Maven/Gradle or RubyGems package counts against the storage until it is deleted, and nothing deletes old versions on its own. A workflow that publishes on every push adds a version each time. Public packages are free, and so are container images on ghcr.io today.",
+      "why": "Every version of a private npm, NuGet, Maven/Gradle or RubyGems package counts against the storage until it is deleted, and nothing deletes old versions on its own: this month private packages hold {packages_share} of it. A workflow that publishes on every push adds a version each time. Public packages are free, and so are container images on ghcr.io today.",
       "steps": [
         {
           "do": "Find the package that holds the most",
-          "how": "GitHub gives no size for a package, so go by its versions: on your Packages tab, or the organization's, look at the private packages with the most versions, the most untagged versions and the oldest ones. The busiest one in the repository that holds the most storage is almost always it.",
+          "how": "GitHub gives no size for a package, so go by its repository and its versions: the bill measures each repository's package storage, and {top_package_repo} holds {top_package_repo_share} of it. On your Packages tab, or the organization's, look at its private packages with the most versions, the most untagged versions and the oldest ones: {top_package} is the first to check, with {top_package_versions}.",
           "resolution": "packages.find-the-culprit",
           "when": "always"
         },
         {
           "do": "Make public the packages whose code is already public",
-          "how": "A public package costs nothing to store or download. Check it holds no secrets, then open the package: Package settings, Danger Zone, Change visibility, Public. This cannot be undone: a public package cannot be made private again.",
+          "how": "A public package costs nothing to store or download. Start with {public_repo_package}: check it holds no secrets, then open it: Package settings, Danger Zone, Change visibility, Public. This cannot be undone: a public package cannot be made private again.",
           "resolution": "packages.make-public",
           "when": "public-repo-packages"
         },
         {
           "do": "Delete old versions nobody uses",
-          "how": "Open the package, click 'View and manage all versions', and delete CI pre-releases (such as 1.2.3-ci.456) and versions a stable release has replaced. A build pinned to a deleted version will fail. Deleted versions can be restored within 30 days.",
+          "how": "Open {top_package}, click 'View and manage all versions', and delete CI pre-releases (such as 1.2.3-ci.456) and versions a stable release has replaced: every version since {top_package_oldest} is still stored, because nothing deletes them on its own. A build pinned to a deleted version will fail. Deleted versions can be restored within 30 days.",
           "resolution": "packages.delete-old-versions-ui",
           "when": "always"
         },
@@ -5078,12 +5230,12 @@
         },
         {
           "do": "Or let the month run out",
-          "how": "If nothing urgent is blocked, leave it: the count starts again on the 1st. With the steps above done, next month starts inside the allowance.",
+          "how": "If nothing urgent is blocked, leave it: the count starts again on {reset_date}, with {days_left} to go. With the steps above done, next month starts inside the allowance.",
           "resolution": "billing.wait-for-reset",
           "when": "month-over"
         }
       ],
-      "expect": "The figure is this month's average, counted hour by hour: a deletion stops it rising but does not take back the hours already counted. GitHub recalculates usage 6 to 12 hours after a change (some people report days), and the count starts again on the 1st of each month.",
+      "expect": "The figure is this month's average, counted hour by hour: a deletion stops it rising but does not take back the hours already counted. GitHub recalculates usage 6 to 12 hours after a change (some people report days), and the count starts again on {reset_date}.",
       "sources": [
         "gh-billing-packages",
         "gh-packages-visibility",

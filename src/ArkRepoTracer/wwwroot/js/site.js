@@ -275,7 +275,7 @@
       }
       busy = true;
       buttons(true);
-      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "Up to about twenty questions, one a second, so this takes a little while.")]);
+      if (purpose === "usage") say([el("span", "chip spin", "asking GitHub"), el("span", null, "Up to about thirty questions, one a second, so this takes a little while.")]);
       else {
         setStep(2);
         if (without) say([el("span", "chip spin", "starting"), el("span", null, "Tracing with what anyone may read. Nothing is lent.")]);

@@ -106,7 +106,22 @@ public sealed class UsageReading
     public sealed record RepoStorage(string? Repository, double ActionsGb, double PackagesGb, double ActionsGbHours, double PackagesGbHours, double Share, bool IsThis)
     {
         public double TotalGb => ActionsGb + PackagesGb;
+        /// <summary>What it held on the latest whole day of the bill (<see cref="HeldNow"/>), in GB; null without one.</summary>
+        public double? HeldActionsGb { get; init; }
+        public double? HeldPackagesGb { get; init; }
+        /// <summary>What it held on the first day of the month, in GB; null when that day is the latest whole day, or not on the bill.</summary>
+        public double? StartActionsGb { get; init; }
+        public double? StartPackagesGb { get; init; }
+        public double? HeldGb => HeldActionsGb + HeldPackagesGb;
+        public double? StartGb => StartActionsGb + StartPackagesGb;
     }
+
+    /// <summary>Where the storage is held and for how long, down to the repository, the artifact name and the package.</summary>
+    public UsageTargets Targets => _targets ??= new UsageTargets(this);
+    private UsageTargets? _targets;
+
+    /// <summary>The first day of the month on the bill's storage lines, when it is before the latest whole day: what growth is measured from.</summary>
+    public DateOnly? StartDay => Snapshot.Billing?.StorageDays.FirstOrDefault() is { } first && HeldNow is { } held && first.Day < held.Day ? first.Day : null;
 
     /// <summary>
     /// Actions and Packages storage this month by repository, from the bill's lines (GB-hours, averaged over the hours
@@ -119,14 +134,34 @@ public sealed class UsageReading
     {
         var rows = Snapshot.Billing?.ByRepository.Where(r => r.Meter is "actions-storage" or "packages-storage").ToList() ?? [];
         var total = rows.Sum(r => r.Quantity);
-        return rows.GroupBy(r => r.Repository ?? "", StringComparer.OrdinalIgnoreCase)
+        // GitHub writes a repository as owner/repo on some lines and by its bare name on others: one repository, one row.
+        var owner = Snapshot.Facts.Owner;
+        string Key(string? name) => name is null ? "" : UsageTargets.FullName(name, owner).ToLowerInvariant();
+        // Each repository's storage on one day, in GB (that day's GB-hours over 24): a repository with no line that day held none.
+        var repoDays = Snapshot.Billing?.RepoDays ?? [];
+        (double? Actions, double? Packages) On(DateOnly? day, string key)
+        {
+            if (day is not { } d) return (null, null);
+            var lines = repoDays.Where(x => x.Day == d && Key(x.Repository) == key).ToList();
+            return (lines.Sum(x => x.ActionsGbHours) / 24, lines.Sum(x => x.PackagesGbHours) / 24);
+        }
+        var heldDay = HeldNow?.Day;
+        var startDay = StartDay;
+        return rows.GroupBy(r => Key(r.Repository), StringComparer.Ordinal)
             .Select(g =>
             {
                 var actions = g.Where(r => r.Meter == "actions-storage").Sum(r => r.Quantity);
                 var packages = g.Where(r => r.Meter == "packages-storage").Sum(r => r.Quantity);
-                var name = g.Key.Length == 0 ? null : g.First().Repository;
+                // The full name as GitHub wrote it where it did; otherwise the bare name with the owner before it.
+                var name = g.Key.Length == 0 ? null
+                    : g.Select(r => r.Repository!).FirstOrDefault(n => n.Contains('/')) ?? UsageTargets.FullName(g.First().Repository!, owner);
+                var held = On(heldDay, g.Key);
+                var start = On(startDay, g.Key);
                 return new RepoStorage(name, actions / HoursGone, packages / HoursGone, actions, packages, total > 0 ? (actions + packages) / total : 0,
-                    PlanUsageService.RepoMatches(name, Snapshot.Facts.FullName));
+                    PlanUsageService.RepoMatches(name, Snapshot.Facts.FullName))
+                {
+                    HeldActionsGb = held.Actions, HeldPackagesGb = held.Packages, StartActionsGb = start.Actions, StartPackagesGb = start.Packages,
+                };
             })
             .OrderByDescending(r => r.ActionsGbHours + r.PackagesGbHours).ThenBy(r => r.Repository ?? "~", StringComparer.OrdinalIgnoreCase).ToList();
     }

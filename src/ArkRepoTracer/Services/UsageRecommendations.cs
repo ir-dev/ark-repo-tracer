@@ -17,7 +17,24 @@ public sealed record PlanAdviceStep(LexiconStep Step, LexiconResolution Resoluti
 /// <param name="Facts">What this look shows: which half of the meter holds the storage, which repositories hold it,
 /// whether this month already counts more than the plan includes, and when the count starts again.</param>
 public sealed record PlanAdvice(LexiconRecommendation Entry, string Rule, string Tone, IReadOnlyList<string> Facts,
-    IReadOnlyList<PlanAdviceStep> Steps, IReadOnlyList<LexiconSource> Sources);
+    IReadOnlyList<PlanAdviceStep> Steps, IReadOnlyList<LexiconSource> Sources)
+{
+    /// <summary>The look's values for the recommendation's variables, with the lexicon's wording for those it does not know.</summary>
+    public AdviceText Text { get; init; } = AdviceText.None;
+
+    /// <summary>The words shown: the title, why and expect, and the do and how of each step that applies.</summary>
+    public IEnumerable<string> Words => new[] { Entry.Title, Entry.Why, Entry.Expect }.Concat(Steps.SelectMany(s => new[] { s.Step.Do, s.Step.How }));
+
+    /// <summary>The variables those words use, and which of them this look filled in.</summary>
+    public (IReadOnlyList<string> Used, IReadOnlyList<string> Filled) Personal
+    {
+        get
+        {
+            var used = AdviceText.Used(Words);
+            return (used, used.Where(Text.Values.ContainsKey).ToList());
+        }
+    }
+}
 
 /// <summary>Plan health as a page shows it: the card, and what to do about what it finds.</summary>
 /// <param name="FindingsPage">The look's own page, where each step's resolution is listed with its commands: empty on
@@ -50,6 +67,7 @@ public static class UsageRecommendations
         var card = reading.Health;
         if (card.Status is null) return [];
         var x = reading.HealthInputsWithPackages();
+        var text = new AdviceText(UsageVariables.For(reading), lexicon.Variables);
         var given = new List<PlanAdvice>();
         var entriesGiven = new HashSet<string>(StringComparer.Ordinal);
         var stepsGiven = new HashSet<string>(StringComparer.Ordinal);
@@ -68,13 +86,13 @@ public static class UsageRecommendations
                 var entry = entries.FirstOrDefault(e => e.For == halves[h]) ?? entries.FirstOrDefault(e => e.For == "any");
                 if (entry is null || !entriesGiven.Add(entry.Id)) continue;
                 var steps = entry.Steps
-                    .Where(s => Applies(s.When, rule, x) && lexicon.Resolutions.ContainsKey(s.Resolution) && stepsGiven.Add(s.Resolution))
+                    .Where(s => Applies(s.When, rule, x, reading) && lexicon.Resolutions.ContainsKey(s.Resolution) && stepsGiven.Add(s.Resolution))
                     .Select(s => new PlanAdviceStep(s, lexicon.Resolutions[s.Resolution], Anchor(findings, s.Resolution)))
                     .ToList();
                 if (steps.Count == 0) continue;
                 var first = metersTold.Add(IsStorage(rule) ? "storage" : rule.Id);
                 given.Add(new PlanAdvice(entry, rule.Id, factor.Tone, Facts(rule, halves[h], first, halves.Count > 1, reading, x), steps,
-                    entry.Sources.Where(lexicon.Sources.ContainsKey).Select(id => lexicon.Sources[id]).ToList()));
+                    entry.Sources.Where(lexicon.Sources.ContainsKey).Select(id => lexicon.Sources[id]).ToList()) { Text = text });
             }
         }
         return given;
@@ -98,12 +116,17 @@ public static class UsageRecommendations
         return share >= OneHalfFrom ? [larger] : [larger, smaller];
     }
 
-    /// <summary>Whether a step applies to this look (see <see cref="UsageLexicon.StepWhen"/>).</summary>
-    private static bool Applies(string when, PlanRule rule, PlanHealthInputs x) => when switch
+    /// <summary>
+    /// Whether a step applies to this look (see <see cref="UsageLexicon.StepWhen"/>). A retention step is left out only
+    /// where the look read the retention short already; where it could not tell, the step stays.
+    /// </summary>
+    private static bool Applies(string when, PlanRule rule, PlanHealthInputs x, UsageReading reading) => when switch
     {
         "always" => true,
         "month-over" => MonthOver(rule, x),
         "public-repo-packages" => x.PrivatePackagesLinkedToPublicRepos > 0,
+        "retention-setting-long" => reading.Targets.TopArtifactRepoRead?.Retention is not { Days: <= UsageLexicon.RetentionShortDays },
+        "retention-in-force-long" => reading.Targets.TopArtifactRepoRead?.Artifacts.RetentionDays is not <= UsageLexicon.RetentionShortDays,
         _ => false,
     };
 

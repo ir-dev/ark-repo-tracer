@@ -1,0 +1,109 @@
+@model UsageReading
+@using Microsoft.AspNetCore.Html
+@inject UsageLexicon Lexicon
+@* How long it is kept: artifacts until they expire (each repository's setting, when the access lent could read it, else as
+   told from its newest artifacts), packages until they are deleted, caches until unused for a week, and the bill itself
+   as far back as GitHub answers. The rules come from the usage lexicon's research, each with its source; the figures
+   from this look. In memory for this page only: never stored, logged or reported. *@
+@{
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var s = Model.Snapshot;
+    var t = Model.Targets;
+    var ask = s.Asks.FirstOrDefault(a => a.Key == "retention");
+    var counted = t.ArtifactRepos.Where(r => r.Counts).ToList();
+    var expiry = t.Expiry;
+    var versioned = (s.Packages?.Packages ?? []).Where(p => p.Private && p.Versions is { Oldest: not null }).OrderBy(p => p.Versions!.Oldest).Take(5).ToList();
+    string Day(DateTimeOffset? d) => d is { } v ? v.UtcDateTime.ToString(v.UtcDateTime.Year == s.At.UtcDateTime.Year ? "d MMM" : "d MMM yyyy", inv) : "—";
+    string Kept(UsageTargets.ArtifactRepo r) => r.Retention is { } k ? Fmt.Count(k.Days, "day") : r.Artifacts.RetentionDays is { } d ? $"about {Fmt.Count((long)Math.Round(d), "day")}" : "—";
+    IHtmlContent Source(string id, string? words = null) => Lexicon.Sources.TryGetValue(id, out var src)
+        ? new HtmlString($"<a href=\"{System.Net.WebUtility.HtmlEncode(src.Url)}\" target=\"_blank\" rel=\"noopener noreferrer\">{System.Net.WebUtility.HtmlEncode(words ?? src.Title)}</a>")
+        : new HtmlString("");
+}
+<section class="section" id="retention">
+    <header>
+        <h2>How long it is kept</h2>
+        <p>Nothing on the storage meter goes on its own except artifacts, when they expire. Packages stay until someone deletes them. Here is how long each kind is kept, what this look read of it, and how far back GitHub will show the bill.</p>
+    </header>
+    <div class="grid g2">
+        <div class="card flat">
+            <h3>Actions artifacts: until they expire</h3>
+            <p class="small" style="margin-top:6px">An upload step's own <code>retention-days</code> decides, or else the repository's setting: 1 to 90 days for a public repository, up to 400 for a private one, 90 unless it was changed. A new setting applies to new artifacts only: those stored keep the expiry they were uploaded with. @Source("gh-repo-actions-settings", "GitHub's settings")</p>
+            @if (t.ArtifactRepos.Count > 0)
+            {
+                <div class="table-wrap" style="margin-top:10px">
+                    <table>
+                        <thead><tr><th>Repository</th><th class="n">New artifacts kept</th><th class="n">Live now</th><th class="n">Gone in 7 days</th><th class="n">In 30 days</th><th>The last goes</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in t.ArtifactRepos)
+                            {
+                                var a = r.Artifacts;
+                                <tr>
+                                    <td>@r.FullName@if (r.IsThis) { <text> </text><span class="chip fair">this one</span> }@if (!r.Counts) { <br /><small class="muted">public: treated as free</small> }</td>
+                                    <td class="n">@Kept(r)@if (r.Retention is { MaximumDays: > 0 } k) { <br /><small class="muted">at most @Fmt.Count(k.MaximumDays, "day")</small> } else if (!r.RetentionRead && a.RetentionDays is not null) { <br /><small class="muted">told from its artifacts</small> }</td>
+                                    <td class="n">@Fmt.Bytes(a.LiveBytes)</td>
+                                    <td class="n">@Fmt.Bytes(a.ExpiringWithin7Days)</td>
+                                    <td class="n">@Fmt.Bytes(a.ExpiringWithin30Days)</td>
+                                    <td>@Day(a.LastExpiry)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (counted.Count > 0 && expiry.Live > 0)
+                {
+                    <p class="small" style="margin-top:10px">Left alone, @Fmt.Bytes(expiry.In7Days) of the @Fmt.Bytes(expiry.Live) live in @(counted.Count == 1 ? "it" : "them") goes within a week and @Fmt.Bytes(expiry.In30Days) within 30 days; the last stays until @Day(expiry.Last). The newest artifacts are read, so a repository with more holds at least this much.</p>
+                }
+            }
+            else
+            {
+                <p class="empty">No artifacts were read.</p>
+            }
+            @if (ask is { State: not AskState.Got })
+            {
+                <p class="muted small" style="margin-top:8px">This repository's own setting was not read@(ask.Needs is { } n ? $" (needs {n})" : ""): its retention is told from its newest artifacts instead. @ask.Note</p>
+            }
+        </div>
+
+        <div class="card flat">
+            <h3>Packages: until someone deletes them</h3>
+            <p class="small" style="margin-top:6px">GitHub never expires a package version: each counts against the storage, while private and in a billed registry, until it is deleted. A deleted package or version can be restored for 30 days. @Source("gh-packages-delete-restore", "GitHub's docs")</p>
+            @if (versioned.Count > 0)
+            {
+                <div class="table-wrap" style="margin-top:10px">
+                    <table>
+                        <thead><tr><th>Private package</th><th class="n">Versions</th><th>Oldest active version read</th></tr></thead>
+                        <tbody>
+                            @foreach (var p in versioned)
+                            {
+                                <tr>
+                                    <td>@p.Name <small class="muted">@p.Type@(p.Metered ? "" : " · free today")</small></td>
+                                    <td class="n">@Fmt.N(p.VersionCount)</td>
+                                    <td>@Fmt.Date(p.Versions!.Oldest)@if (p.Versions.Truncated) { <small class="muted"> (the newest @Fmt.N(p.Versions.Read) read: older ones exist)</small> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <p class="muted small" style="margin-top:8px">@(s.Packages is null ? "The packages were not read." : "No private package's versions were read.")</p>
+            }
+
+            <h3 style="margin-top:16px">Actions cache: a week unused</h3>
+            <p class="small" style="margin-top:6px">A cache entry nobody restores for 7 days is evicted, and past the repository's limit (10 GB unless it was changed) the least recently used go first. It is billed only where the limit was raised. @Source("gh-dependency-caching", "GitHub's docs")@if (s.Cache is { } c) { <text> This repository holds @Fmt.Bytes(c.Bytes) in @Fmt.Count(c.Count, "entry").</text> }</p>
+        </div>
+
+        <div class="card flat">
+            <h3>The bill: how far back GitHub shows it</h3>
+            <p class="small" style="margin-top:6px">GitHub's usage API answers by the day, month by month: from 1 January 2027 it returns only the past 24 months. @Source("changelog-usage-24-months", "GitHub's changelog")
+                The usage report it emails covers up to a year when summarized, or 31 days in detail (which adds the workflow file), and its download link lasts 24 hours. @Source("gh-billing-reports", "GitHub's docs")
+                Neither names a package: the finest the bill goes is the repository.</p>
+        </div>
+
+        <div class="card flat">
+            <h3>This page: minutes, in memory</h3>
+            <p class="small" style="margin-top:6px">What this look read is kept in this host's memory for the browser that asked, for @Fmt.Count((long)UsageLooks.Keep.TotalMinutes, "minute") (never past @Fmt.Count((long)UsageLooks.MaxKeep.TotalMinutes, "minute") from the reading), and then forgotten. It is never written to disk, a log, a report or the ledger, and the access lent was wiped once the last question was answered.</p>
+        </div>
+    </div>
+</section>

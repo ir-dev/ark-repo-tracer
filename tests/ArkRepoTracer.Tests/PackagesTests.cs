@@ -277,8 +277,10 @@ public class PackagesTests
     [Fact]
     public void The_worst_case_fits_the_budget_it_had()
     {
-        Assert.Equal(20, PlanUsageService.WorstCaseCalls);
-        Assert.Equal(24, PlanUsageService.MaxCalls);
+        // 20 with the packages; the retention setting (1) and the account's three other repositories (2 each) make 27.
+        // The budget was raised from 24 to 30 for them, and only access that reads the bill asks for the repositories.
+        Assert.Equal(27, PlanUsageService.WorstCaseCalls);
+        Assert.Equal(30, PlanUsageService.MaxCalls);
         Assert.True(PlanUsageService.WorstCaseCalls <= PlanUsageService.MaxCalls);
     }
 

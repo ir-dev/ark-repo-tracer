@@ -121,6 +121,22 @@ public sealed class LexiconRecommendation
     public IReadOnlyList<string> Sources { get; init; } = [];
 }
 
+/// <summary>
+/// A value a recommendation's words may carry, written <c>{id}</c> in its title, why, steps and expect: filled in from
+/// what a look measured, so the advice names the repository, the artifact, the package and the dates of this account.
+/// Where a look does not know it, the words read <see cref="Otherwise"/> instead, so the sentence stays whole.
+/// </summary>
+public sealed class LexiconVariable
+{
+    public string Id { get; init; } = "";
+    /// <summary>What it stands for, with an example of a value.</summary>
+    public string Means { get; init; } = "";
+    /// <summary>The words used when a look does not know it. They must read true whatever the look found, none included.</summary>
+    public string Otherwise { get; init; } = "";
+    /// <summary>none · repo · user · read:packages · plan:read: the access a look needs to know it.</summary>
+    public string Needs { get; init; } = "";
+}
+
 public sealed class LexiconDocument
 {
     public string Name { get; init; } = "";
@@ -129,6 +145,8 @@ public sealed class LexiconDocument
     public string About { get; init; } = "";
     /// <summary>"{owner}" → what it stands for. The only placeholders a command may use.</summary>
     public IReadOnlyDictionary<string, string> Placeholders { get; init; } = new Dictionary<string, string>();
+    /// <summary>The only variables a recommendation's words may use (see <see cref="LexiconVariable"/>).</summary>
+    public IReadOnlyList<LexiconVariable> Variables { get; init; } = [];
     public IReadOnlyList<LexiconSource> Sources { get; init; } = [];
     public IReadOnlyList<LexiconTerm> Terms { get; init; } = [];
     public IReadOnlyList<LexiconProblem> Problems { get; init; } = [];
@@ -170,6 +188,8 @@ public sealed partial class UsageLexicon
     public IReadOnlyDictionary<string, LexiconProblem> Problems { get; } = new Dictionary<string, LexiconProblem>();
     public IReadOnlyDictionary<string, LexiconResolution> Resolutions { get; } = new Dictionary<string, LexiconResolution>();
     public IReadOnlyDictionary<string, LexiconSource> Sources { get; } = new Dictionary<string, LexiconSource>();
+    /// <summary>The variables a recommendation's words may use, by id (without braces).</summary>
+    public IReadOnlyDictionary<string, LexiconVariable> Variables { get; } = new Dictionary<string, LexiconVariable>();
 
     /// <summary>The recommendations of each problem, in the file's order.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<LexiconRecommendation>> Recommendations { get; } = new Dictionary<string, IReadOnlyList<LexiconRecommendation>>();
@@ -191,20 +211,27 @@ public sealed partial class UsageLexicon
         ["always"] = "always",
         ["month-over"] = "only when this month already counts more than the plan includes for the whole month",
         ["public-repo-packages"] = "only when a private package belongs to a public repository",
+        ["retention-setting-long"] = $"unless the repository with the most artifact storage was read to keep new artifacts {RetentionShortDays} days or less",
+        ["retention-in-force-long"] = $"unless the newest artifacts of the repository with the most artifact storage were read to be kept {RetentionShortDays} days or less",
     };
+
+    /// <summary>A retention this short is short already: the lexicon's art-retention-days warns above it.</summary>
+    public const int RetentionShortDays = 14;
 
     /// <summary>
     /// A recommendation's text as HTML: encoded, with what it writes between backticks (a setting to type, a line to
-    /// paste) shown as code. The integrity check makes sure the backticks pair up.
+    /// paste) shown as code. The integrity check makes sure the backticks pair up. With <paramref name="words"/>, each
+    /// variable is filled in from the look, or reads the lexicon's own words for it; without, it stays as written.
     /// </summary>
-    public static IHtmlContent Inline(string text)
+    public static IHtmlContent Inline(string text, AdviceText? words = null)
     {
         var parts = text.Split('`');
         var html = new StringBuilder();
         for (var i = 0; i < parts.Length; i++)
         {
-            var encoded = HtmlEncoder.Default.Encode(parts[i]);
-            html.Append(i % 2 == 1 ? $"<code>{encoded}</code>" : encoded);
+            var code = i % 2 == 1;
+            var body = words is null ? HtmlEncoder.Default.Encode(parts[i]) : words.Html(parts[i], code);
+            html.Append(code ? $"<code>{body}</code>" : body);
         }
         return new HtmlString(html.ToString());
     }
@@ -234,6 +261,7 @@ public sealed partial class UsageLexicon
             Problems = doc.Problems.Where(p => p.Id.Length > 0).GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First());
             Resolutions = doc.Resolutions.Where(r => r.Id.Length > 0).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First());
             Sources = doc.Sources.Where(s => s.Id.Length > 0).GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First());
+            Variables = doc.Variables.Where(v => v.Id.Length > 0).GroupBy(v => v.Id).ToDictionary(g => g.Key, g => g.First());
             Recommendations = doc.Recommendations.Where(r => r.Problem.Length > 0).GroupBy(r => r.Problem)
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<LexiconRecommendation>)g.ToList());
         }
@@ -262,7 +290,8 @@ public sealed partial class UsageLexicon
     private static readonly string[] CommandKeys = ["label", "shell", "code"];
     private static readonly string[] RecommendationKeys = ["id", "problem", "for", "title", "why", "steps", "expect", "sources"];
     private static readonly string[] StepKeys = ["do", "how", "resolution", "when"];
-    private static readonly string[] RootKeys = ["name", "version", "checked", "about", "placeholders", "sources", "terms", "problems", "resolutions", "recommendations"];
+    private static readonly string[] VariableKeys = ["id", "means", "otherwise", "needs"];
+    private static readonly string[] RootKeys = ["name", "version", "checked", "about", "placeholders", "variables", "sources", "terms", "problems", "resolutions", "recommendations"];
 
     public static readonly IReadOnlySet<string> Areas = new HashSet<string> { "packages", "actions", "lfs", "repository", "billing" };
     public static readonly IReadOnlySet<string> SignalNeeds = new HashSet<string> { "none", "read:packages", "user", "plan:read", "repo" };
@@ -286,6 +315,9 @@ public sealed partial class UsageLexicon
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")] private static partial Regex Kebab();
     [GeneratedRegex(@"^[a-z0-9]+(\.[a-z0-9]+(-[a-z0-9]+)*)+$")] private static partial Regex Dotted();
     [GeneratedRegex(@"\{[a-z_]+\}")] public static partial Regex Placeholder();
+    /// <summary>A variable in a recommendation's words: <c>{top_artifact_repo}</c>. The group is its id.</summary>
+    [GeneratedRegex(@"\{([a-z][a-z0-9_]*)\}")] public static partial Regex Variable();
+    [GeneratedRegex(@"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")] private static partial Regex Snake();
     [GeneratedRegex(@"/packages/(\{package_type\}|container)/\{package\}")] private static partial Regex RawPackageInRest();
     [GeneratedRegex(@"gh[pousr]_[A-Za-z0-9]{10,}|github_pat_")] private static partial Regex TokenLike();
 
@@ -324,6 +356,7 @@ public sealed partial class UsageLexicon
             Shapes(root, errors);
             References(document, errors);
             Commands(document, errors);
+            VariableUse(document, errors);
             TextReferences(root, document, errors);
         }
 
@@ -367,6 +400,7 @@ public sealed partial class UsageLexicon
             Keys(r, RecommendationKeys, "recommendation");
             foreach (var s in Items(r, "steps")) Keys(s, StepKeys, $"{Id(r)} step");
         }
+        foreach (var v in Items(root, "variables")) Keys(v, VariableKeys, "variable");
     }
 
     private static void References(LexiconDocument lex, List<string> errors)
@@ -480,6 +514,37 @@ public sealed partial class UsageLexicon
                     errors.Add($"{r.Id} deletes without a DESTRUCTIVE caveat");
             }
         }
+    }
+
+    /// <summary>The words of a recommendation a variable may stand in: its title, why and expect, and each step's do and how.</summary>
+    public static IEnumerable<string> Texts(LexiconRecommendation r) =>
+        new[] { r.Title, r.Why, r.Expect }.Concat(r.Steps.SelectMany(s => new[] { s.Do, s.How }));
+
+    /// <summary>
+    /// Every variable is well formed and one the app knows how to fill (<see cref="UsageVariables.Known"/>), and its
+    /// otherwise wording is plain words. Every variable a recommendation's words use is declared, and no other brace is
+    /// left in them, so nothing half-written ever reaches a page.
+    /// </summary>
+    private static void VariableUse(LexiconDocument lex, List<string> errors)
+    {
+        foreach (var v in lex.Variables)
+        {
+            if (!Snake().IsMatch(v.Id)) errors.Add($"variable {v.Id}: not snake_case");
+            if (v.Means.Length == 0 || v.Otherwise.Length == 0) errors.Add($"variable {v.Id} lacks means or otherwise");
+            if (v.Otherwise.IndexOfAny(['{', '}', '`']) >= 0) errors.Add($"variable {v.Id}: otherwise is not plain words");
+            if (!SignalNeeds.Contains(v.Needs)) errors.Add($"variable {v.Id} bad needs {v.Needs}");
+            if (!UsageVariables.Known.Contains(v.Id)) errors.Add($"variable {v.Id} is not one the app fills");
+        }
+        foreach (var g in lex.Variables.GroupBy(v => v.Id, StringComparer.Ordinal).Where(g => g.Count() > 1)) errors.Add($"duplicate variable {g.Key}");
+        var declared = lex.Variables.Select(v => v.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var r in lex.Recommendations)
+            foreach (var text in Texts(r))
+            {
+                foreach (Match m in Variable().Matches(text))
+                    if (!declared.Contains(m.Groups[1].Value)) errors.Add($"{r.Id} uses undeclared variable {m.Value}");
+                if (Variable().Replace(text, "").IndexOfAny(['{', '}']) >= 0)
+                    errors.Add($"{r.Id}: a brace that is not a variable in \"{(text.Length > 40 ? text[..40] + "…" : text)}\"");
+            }
     }
 
     /// <summary>Wherever the text names a problem or a resolution by its id, that id exists.</summary>

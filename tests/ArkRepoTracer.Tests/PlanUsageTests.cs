@@ -82,6 +82,7 @@ public class PlanUsageTests
         .On("/repos/acme/app/actions/cache/usage", """{"full_name":"acme/app","active_caches_size_in_bytes":5368709120,"active_caches_count":12}""")
         .On("/repos/acme/app/actions/cache/storage-limit", """{"max_cache_size_gb":10}""")
         .On("/repos/acme/app/actions/artifacts?per_page=100&page=1", """{"total_count":3,"artifacts":[{"size_in_bytes":1048576,"expired":false},{"size_in_bytes":2097152,"expired":false},{"size_in_bytes":999,"expired":true}]}""")
+        .On(UsageRig.RetentionPath, UsageRig.Retention90)
         .On("/repos/acme/app/actions/runs?per_page=100&exclude_pull_requests=true&created=%3E%3D2026-12-01", Runs);
 
     // ---------- the published allowances ----------

@@ -235,12 +235,17 @@
     {
         var storage = r.StorageByRepository;
         var held = r.HeldNow;
+        var start = r.StartDay;
+        string Change(double? from, double? to) => from is { } a && to is { } b
+            ? Math.Abs(b - a) < 0.0005 ? "no change" : (b > a ? "+" : "−") + Gb(Math.Abs(b - a))
+            : "—";
         <section class="section" id="storage">
             <header>
                 <h2>Storage by repository</h2>
                 <p>Which repositories hold the shared storage meter this month: Actions artifacts and Packages, from the bill's lines, as averages so far (each repository's GB-hours over the @P(r.HoursGone) hours gone, as GitHub's meter counts them).
                     @if (held is { } h) { <text>On @h.Day.ToString("d MMMM", inv) the meter held @Gb(h.ActionsGb) of artifacts and @Gb(h.PackagesGb) of packages.</text> }
-                    Packages with no repository are listed as such.</p>
+                    Packages with no repository are listed as such.
+                    @if (held is { } hd) { <text>"Held" is what each held on @hd.Day.ToString("d MMMM", inv), the latest whole day on the bill@(start is { } sd ? $", and the change is since {sd.ToString("d MMMM", inv)}: a repository still growing is where storage keeps adding up" : "").</text> }</p>
             </header>
             <div class="card flat">
                 @if (storage.Count == 0)
@@ -252,7 +257,9 @@
                     <div class="table-wrap">
                         <table>
                             <thead>
-                                <tr><th data-sort="s">Repository</th><th class="n" data-sort="n">Artifacts</th><th class="n" data-sort="n">Packages</th><th class="n" data-sort="n">Together</th><th class="n" data-sort="n">Share of the meter</th></tr>
+                                <tr><th data-sort="s">Repository</th><th class="n" data-sort="n">Artifacts</th><th class="n" data-sort="n">Packages</th><th class="n" data-sort="n">Together</th><th class="n" data-sort="n">Share of the meter</th>
+                                    @if (held is { } hh) { <th class="n" data-sort="n">Held @hh.Day.ToString("d MMM", inv)</th> }
+                                    @if (start is { } sh) { <th class="n" data-sort="n">Since @sh.ToString("d MMM", inv)</th> }</tr>
                             </thead>
                             <tbody>
                                 @foreach (var x in storage)
@@ -263,6 +270,8 @@
                                         <td class="n" data-v="@x.PackagesGb.ToString(inv)">@Gb(x.PackagesGb)</td>
                                         <td class="n" data-v="@x.TotalGb.ToString(inv)"><b>@Gb(x.TotalGb)</b></td>
                                         <td class="n" data-v="@x.Share.ToString(inv)">@Fmt.Pct(x.Share * 100)</td>
+                                        @if (held is not null) { <td class="n" data-v="@((x.HeldGb ?? -1).ToString(inv))">@(x.HeldGb is { } xh ? Gb(xh) : "—")</td> }
+                                        @if (start is not null) { <td class="n" data-v="@(((x.HeldGb ?? 0) - (x.StartGb ?? 0)).ToString(inv))">@Change(x.StartGb, x.HeldGb)</td> }
                                     </tr>
                                 }
                             </tbody>
@@ -273,6 +282,8 @@
                                     <td class="n"><b>@Gb(storage.Sum(x => x.PackagesGb))</b></td>
                                     <td class="n"><b>@Gb(storage.Sum(x => x.TotalGb))</b></td>
                                     <td class="n">100%</td>
+                                    @if (held is { } ht) { <td class="n"><b>@Gb(ht.ActionsGb + ht.PackagesGb)</b></td> }
+                                    @if (start is not null) { <td class="n">@Change(storage.Sum(x => x.StartGb ?? 0), storage.Sum(x => x.HeldGb ?? 0))</td> }
                                 </tr>
                             </tfoot>
                         </table>
@@ -282,7 +293,11 @@
         </section>
     }
 
+    <partial name="_Targets" model="r" />
+
     <partial name="_Packages" model="r" />
+
+    <partial name="_Retention" model="r" />
 
     @if (findings is not null)
     {

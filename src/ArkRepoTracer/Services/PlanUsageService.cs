@@ -39,20 +39,46 @@ public sealed record RepoUsage(string? Repository, string Meter, double Quantity
 /// <summary>One day's storage on the shared meter, in GB-hours. A day held for 24 hours: divided by 24, it is the GB held that day.</summary>
 public sealed record DayStorage(DateOnly Day, double ActionsGbHours, double PackagesGbHours);
 
+/// <summary>One repository's storage on the shared meter on one day, in GB-hours (over 24: the GB it held that day).</summary>
+/// <param name="Repository">As GitHub wrote it; null for packages linked to no repository.</param>
+public sealed record RepoDayStorage(string? Repository, DateOnly Day, double ActionsGbHours, double PackagesGbHours);
+
 public sealed record BillingFacts(int Year, int Month, IReadOnlyList<BillLine> Lines)
 {
     /// <summary>Each repository's part of each meter, largest first.</summary>
     public IReadOnlyList<RepoUsage> ByRepository { get; init; } = [];
     /// <summary>The shared storage meter day by day, oldest first.</summary>
     public IReadOnlyList<DayStorage> StorageDays { get; init; } = [];
+    /// <summary>The shared storage meter day by day and repository, oldest first: what each repository held, and whether it grew.</summary>
+    public IReadOnlyList<RepoDayStorage> RepoDays { get; init; } = [];
 }
+
+/// <summary>A repository's own setting for how long new artifacts and logs are kept, as GitHub answered it.</summary>
+/// <param name="Days">Days a new artifact is kept when its upload step sets no retention-days of its own.</param>
+/// <param name="MaximumDays">The most the repository may set: its organization's limit, or GitHub's own (90 days for a
+/// public repository, 400 for a private one). Zero when GitHub did not say.</param>
+public sealed record RetentionFacts(int Days, int MaximumDays);
+
+/// <summary>
+/// Another repository of the account, one the bill names among the largest holders of Actions artifact storage this
+/// month, read for a closer look: its live artifacts and its retention setting. Read only with access that reads the
+/// bill, and only for the owner's own repositories, each name checked before it goes into a path.
+/// </summary>
+/// <param name="FullName">owner/repo.</param>
+/// <param name="ActionsGbHours">Its artifact storage on this month's bill, in GB-hours.</param>
+/// <param name="Note">What of it was not read, and why; null when both were.</param>
+public sealed record AccountRepo(string FullName, double ActionsGbHours, ArtifactFacts? Artifacts, RetentionFacts? Retention, string? Note = null);
 
 /// <param name="LimitRead">The limit came from the repository's own setting; otherwise it is GitHub's default.</param>
 public sealed record CacheFacts(long Bytes, int Count, double LimitGb, bool LimitRead);
 
 /// <summary>Artifacts that share a name once the digits in it are set aside (<c>build-1234</c> and <c>build-1240</c> are <c>build-#</c>).</summary>
 /// <param name="NewestUpload">The newest upload of the pattern among those read, live or expired.</param>
-public sealed record ArtifactGroup(string Pattern, int Live, long LiveBytes, int Expired, DateTimeOffset? NewestUpload, DateTimeOffset? NextExpiry);
+/// <param name="LastExpiry">When its last live artifact expires on its own: what it holds stays until then, unless deleted.</param>
+/// <param name="ByteDaysLeft">Each live artifact's bytes times the days it has left before it expires, summed: the
+/// storage that deleting it now spares, before it would go on its own.</param>
+public sealed record ArtifactGroup(string Pattern, int Live, long LiveBytes, int Expired, DateTimeOffset? NewestUpload, DateTimeOffset? NextExpiry,
+    DateTimeOffset? LastExpiry = null, double ByteDaysLeft = 0);
 
 /// <param name="Read">How many of <paramref name="Total"/> were read (the first pages only).</param>
 public sealed record ArtifactFacts(int Total, int Read, int Live, long LiveBytes, int Expired)
@@ -73,6 +99,11 @@ public sealed record ArtifactFacts(int Total, int Read, int Live, long LiveBytes
     /// <summary>Workflow runs among those read, and those that stored near-identical artifacts more than once.</summary>
     public int RunsRead { get; init; }
     public int RunsWithDuplicates { get; init; }
+    /// <summary>Live bytes that expire on their own within 7 days, and within 30 (the 7 included), among those read.</summary>
+    public long ExpiringWithin7Days { get; init; }
+    public long ExpiringWithin30Days { get; init; }
+    /// <summary>When the last live artifact read expires on its own.</summary>
+    public DateTimeOffset? LastExpiry { get; init; }
 }
 
 /// <summary>What the active versions of one package showed. GitHub gives no size for a version, so none is kept.</summary>
@@ -139,9 +170,16 @@ public sealed class UsageSnapshot
     public BillingFacts? Billing { get; init; }
     public CacheFacts? Cache { get; init; }
     public ArtifactFacts? Artifacts { get; init; }
+    /// <summary>This repository's own artifact and log retention setting, when the access lent could read it.</summary>
+    public RetentionFacts? Retention { get; init; }
     public RunFacts? Runs { get; init; }
     /// <summary>The owner's packages, when the access lent can read them.</summary>
     public PackagesFacts? Packages { get; init; }
+    /// <summary>
+    /// The account's other repositories that the bill names among the largest holders of artifact storage, read for a
+    /// closer look. Empty without the bill: only access that reads the account's bill reads them.
+    /// </summary>
+    public IReadOnlyList<AccountRepo> AccountRepos { get; init; } = [];
 
     /// <summary>The lent token's own rate-limit window, as of the last call. Never this host's.</summary>
     public RateWindow? Rate { get; init; }
@@ -160,10 +198,12 @@ public sealed record UsageOutcome(string Status, string Message, UsageSnapshot? 
 
 /// <summary>
 /// Asks GitHub what a repository's owner is on (the plan) and how much of it is used this month, what the repository
-/// itself takes up, and, with access that can read them, the owner's packages. About eight API calls a look, up to
-/// twenty with packages, through the same polite gate as everything else (one at a time, a second apart, none while
-/// GitHub asks for room), so a look takes ten to twenty seconds. Every question is written down with its answer, so the
-/// page can say what it saw, what it was refused, and what to grant.
+/// itself takes up and how long it keeps artifacts, and, with access that can read them, the owner's packages. With
+/// access that reads the account's bill, the account's other repositories that hold the most artifact storage are read
+/// too, so what to clear can be named wherever in the account it is. About eight API calls a look, up to twenty-seven
+/// with all of it, through the same polite gate as everything else (one at a time, a second apart, none while GitHub
+/// asks for room), so a look takes ten to thirty seconds. Every question is written down with its answer, so the page
+/// can say what it saw, what it was refused, and what to grant.
 /// </summary>
 public sealed partial class PlanUsageService
 {
@@ -186,18 +226,30 @@ public sealed partial class PlanUsageService
     public const int RecentDays = 14;
 
     /// <summary>
-    /// The most calls one look can need: the repository id looked up (1), the repository (1), the plan (1), the bill (1),
-    /// the cache and its limit (2), the artifacts (<see cref="ArtifactPages"/>), the runs (1), one package list per
-    /// registry (6) and the versions of <see cref="PackageVersionReads"/> packages. Twenty, inside <see cref="MaxCalls"/>.
+    /// The account's other repositories read for a closer look, at most: those the bill names with the most artifact
+    /// storage, each holding at least <see cref="AccountRepoFrom"/> of it. Two calls each (the artifacts, the retention
+    /// setting). Only with access that reads the bill.
     /// </summary>
-    public static readonly int WorstCaseCalls = 1 + 1 + 1 + 1 + 2 + ArtifactPages + 1 + PackageTypes.Count + PackageVersionReads;
+    public const int AccountRepoReads = 3;
+
+    /// <summary>A repository holding less than this share of the account's artifact storage is not worth a closer look.</summary>
+    public const double AccountRepoFrom = 0.05;
+
+    /// <summary>
+    /// The most calls one look can need: the repository id looked up (1), the repository (1), the plan (1), the bill (1),
+    /// the cache and its limit (2), the artifacts (<see cref="ArtifactPages"/>), the retention setting (1), the runs (1),
+    /// one package list per registry (6), the versions of <see cref="PackageVersionReads"/> packages, and two calls for each
+    /// of <see cref="AccountRepoReads"/> repositories of the account. Twenty-seven, inside <see cref="MaxCalls"/>.
+    /// </summary>
+    public static readonly int WorstCaseCalls = 1 + 1 + 1 + 1 + 2 + ArtifactPages + 1 + 1 + PackageTypes.Count + PackageVersionReads + 2 * AccountRepoReads;
 
     /// <summary>
     /// The most calls one look makes. It holds api.github.com's one-call-a-second line while it runs, so other
-    /// visitors' traces and looks wait behind it: past this, the rest is shown as not asked. The packages fit inside it
-    /// as it was (see <see cref="WorstCaseCalls"/>), so it was not raised for them.
+    /// visitors' traces and looks wait behind it: past this, the rest is shown as not asked. Raised from 24 to 30 for
+    /// the account's other repositories, which only access that reads the bill asks for, and which stop early once
+    /// a repository holds little of the storage.
     /// </summary>
-    public const int MaxCalls = 24;
+    public const int MaxCalls = 30;
 
     /// <summary>
     /// The part of this host's own allowance a look without access never spends: it is kept for what a trace cannot
@@ -227,6 +279,8 @@ public sealed partial class PlanUsageService
     public const string NeedsPlan = "Account permissions → Plan: Read-only";
     public const string NeedsOrgPlan = "Organization permissions → Plan: Read-only";
     public const string NeedsOrgAdmin = "Organization permissions → Administration: Read-only";
+    // GitHub's reference names the repo scope for the retention setting, and no fine-grained permission.
+    public const string NeedsRetention = "repo (a classic token, or the approval on GitHub)";
 
     /// <param name="access">How the credential came: none, token or device. Recorded on the snapshot.</param>
     /// <param name="ownerKey">The key the browser that asked holds for this look. A trace chooses it when it is queued,
@@ -401,15 +455,24 @@ public sealed partial class PlanUsageService
                     if (page == 1) asks.Add(Refusal("artifacts", "Actions artifacts", a, NeedsActions, locked: credential is null));
                     break;
                 }
-                var root = a.Doc!.RootElement;
-                total = (int)(Num(root, "total_count") ?? 0);
-                if (!root.TryGetProperty("artifacts", out var list) || list.ValueKind != JsonValueKind.Array) break;
-                foreach (var item in list.EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.Object) items.Add(ReadArtifact(item));
+                if (ReadArtifactPage(a.Doc!.RootElement, items) is not { } read) break;
+                total = read.Total;
                 if (page == 1) asks.Add(new Ask("artifacts", "Actions artifacts", AskState.Got));
-                if (items.Count >= total || list.GetArrayLength() < 100) break;
+                if (items.Count >= total || read.Count < 100) break;
             }
             if (asks.Any(x => x is { Key: "artifacts", State: AskState.Got })) artifacts = SumArtifacts(total, items, now);
+        }
+
+        // ---- 5b. How long new artifacts are kept: the repository's own setting ----
+        // The setting is not public: without access it is not asked, and the retention is told from the artifacts alone.
+        RetentionFacts? retention = null;
+        if (credential is null)
+            asks.Add(new Ask("retention", RetentionWhat, AskState.Locked, NeedsRetention));
+        else
+        {
+            var (found, ask) = await ReadRetentionAsync(Call, facts.FullName);
+            retention = found;
+            asks.Add(ask);
         }
 
         // ---- 6. Workflow runs this month ----
@@ -444,7 +507,10 @@ public sealed partial class PlanUsageService
                     : $"The access lent carries {scopes}, without read:packages, so the packages were not asked for."));
         else
         {
-            var (found, ask) = await ReadPackagesAsync(Call, isOrgOwner ? $"/orgs/{owner}" : $"/users/{owner}", facts, now);
+            // With the bill, the packages of the repositories that hold the most Packages storage rank first among their
+            // kind, so the few version reads go where the storage is.
+            var (found, ask) = await ReadPackagesAsync(Call, isOrgOwner ? $"/orgs/{owner}" : $"/users/{owner}", facts, now,
+                billing is null ? null : r => PackagesGbHours(billing, r));
             packages = found;
             // GitHub lists only the packages the token's account may see: all of them only to the person, or to an
             // owner of the organization (the only ones it shows the plan to). Otherwise the list says whose view it is.
@@ -453,6 +519,39 @@ public sealed partial class PlanUsageService
                 : login is null ? "Listed as this token sees them: GitHub did not say whose token it is, and shows another account's private packages only where it was given access."
                 : !login.Equals(owner, StringComparison.OrdinalIgnoreCase) ? $"Listed as @{login} sees them: GitHub shows another account's private packages only where it was given access." : null;
             asks.Add(view is null ? ask : ask with { Note = view + (ask.Note is { } n ? " " + n : "") });
+        }
+
+        // ---- 8. The account's other repositories with the most artifact storage ----
+        // Only access that read the bill knows which they are. Each is read for its live artifacts and its retention
+        // setting, so what to clear can be named down to the artifact, wherever in the account it is.
+        var accountRepos = new List<AccountRepo>();
+        if (billing is not null && credential is not null && AccountRepoPicks(billing, facts) is { Count: > 0 } picks)
+        {
+            var refused = 0;
+            foreach (var (name, gbh) in picks)
+            {
+                ArtifactFacts? found = null;
+                var notes = new List<string>();
+                using (var a = await Call($"/repos/{name}/actions/artifacts?per_page=100&page=1"))
+                {
+                    var items = new List<ArtifactItem>();
+                    if (a.Ok && ReadArtifactPage(a.Doc!.RootElement, items) is { } read) found = SumArtifacts(read.Total, items, now);
+                    else
+                    {
+                        if (a.Status is 401 or 403 or 404 && !IsRateLimit(a)) refused++;
+                        notes.Add("Its artifacts were not read. " + (Refusal("artifacts", "", a, NeedsActions).Note ?? $"GitHub answered {a.Status}."));
+                    }
+                }
+                var (kept, ask) = await ReadRetentionAsync(Call, name);
+                if (kept is null) notes.Add("Its retention setting was not read. " + (ask.Note ?? "GitHub did not answer."));
+                accountRepos.Add(new AccountRepo(name, gbh, found, kept, notes.Count > 0 ? string.Join(" ", notes) : null));
+            }
+            var whole = accountRepos.Count(x => x.Artifacts is not null);
+            asks.Add(new Ask("account-repos", "The account's other repositories with the most artifact storage",
+                whole > 0 ? AskState.Got : refused > 0 ? AskState.Refused : AskState.Skipped,
+                whole == 0 && refused > 0 ? NeedsActions : null,
+                $"The bill names {Fmt.N(picks.Count)} other {(picks.Count == 1 ? "repository" : "repositories")} each holding {AccountRepoFrom * 100:0}% or more of the " +
+                $"artifact storage; the artifacts of {Fmt.N(whole)} {(whole == 1 ? "was" : "were")} read."));
         }
 
         _log.LogInformation("Plan and usage read for a GitHub repository in {Calls} calls ({Access} access)", calls, access);
@@ -472,8 +571,10 @@ public sealed partial class PlanUsageService
             Billing = billing,
             Cache = cache,
             Artifacts = artifacts,
+            Retention = retention,
             Runs = runs,
             Packages = packages,
+            AccountRepos = accountRepos,
             Rate = rate,
             Scopes = scopes,
             TokenExpires = expires,
@@ -539,6 +640,61 @@ public sealed partial class PlanUsageService
     private static string Title(string name) =>
         CultureInfo.InvariantCulture.TextInfo.ToTitleCase(name.Replace('_', ' ').ToLowerInvariant());
 
+    // ---------- retention, and the account's other repositories ----------
+
+    internal const string RetentionWhat = "Artifact and log retention setting";
+
+    /// <summary>
+    /// A repository's artifact and log retention setting: how long a new artifact is kept when its upload step sets no
+    /// retention-days, and the most the repository may set. GitHub's reference names the repo scope for it.
+    /// </summary>
+    internal static async Task<(RetentionFacts? Facts, Ask Ask)> ReadRetentionAsync(Func<string, Task<ApiAnswer>> call, string fullName)
+    {
+        using var r = await call($"/repos/{fullName}/actions/permissions/artifact-and-log-retention");
+        if (r.Ok && ReadRetention(r.Doc!.RootElement) is { } found) return (found, new Ask("retention", RetentionWhat, AskState.Got));
+        if (r.Ok) return (null, new Ask("retention", RetentionWhat, AskState.Skipped, Note: "GitHub answered without the number of days."));
+        return (null, Refusal("retention", RetentionWhat, r, NeedsRetention,
+            notFound: "GitHub answered \"not found\". Its reference names the repo scope for this setting; it may also want admin rights on the repository."));
+    }
+
+    internal static RetentionFacts? ReadRetention(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object && Num(root, "days") is { } days && days is >= 1 and <= 3650
+            ? new RetentionFacts((int)days, Num(root, "maximum_allowed_days") is { } max && max is >= 1 and <= 3650 ? (int)max : 0)
+            : null;
+
+    /// <summary>
+    /// The account's other repositories to read for a closer look: those the bill names with the most artifact storage,
+    /// each holding at least <see cref="AccountRepoFrom"/> of it, at most <see cref="AccountRepoReads"/>, the repository
+    /// looked at left out (it is read already). A name goes in only as the owner's own repository and a valid name.
+    /// </summary>
+    internal static IReadOnlyList<(string FullName, double GbHours)> AccountRepoPicks(BillingFacts bill, RepoFacts repo)
+    {
+        var rows = bill.ByRepository.Where(r => r.Meter == "actions-storage" && r.Quantity > 0).ToList();
+        var total = rows.Sum(r => r.Quantity);
+        if (total <= 0) return [];
+        return rows
+            .Select(r => (Name: r.Repository is { } n ? FullNameOf(n, repo.Owner) : null, r.Quantity))
+            .Where(x => x.Name is not null && !x.Name.Equals(repo.FullName, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (FullName: g.Key, GbHours: g.Sum(x => x.Quantity)))
+            .Where(x => x.GbHours / total >= AccountRepoFrom)
+            .OrderByDescending(x => x.GbHours).ThenBy(x => x.FullName, StringComparer.OrdinalIgnoreCase)
+            .Take(AccountRepoReads).ToList();
+    }
+
+    /// <summary>A repository as the bill names it (<c>owner/repo</c> or the bare name), as <c>owner/repo</c> when it is the
+    /// owner's own and a valid repository name; null otherwise, so nothing else ever goes into a path.</summary>
+    internal static string? FullNameOf(string name, string owner)
+    {
+        var full = name.Contains('/') ? name : $"{owner}/{name}";
+        return UsageCommands.IsRepo(full) && full.Split('/')[0].Equals(owner, StringComparison.OrdinalIgnoreCase) ? full : null;
+    }
+
+    /// <summary>The Packages storage this month's bill puts on a repository (or, for null, on packages linked to none), in GB-hours.</summary>
+    internal static double PackagesGbHours(BillingFacts bill, string? repository) =>
+        bill.ByRepository.Where(x => x.Meter == "packages-storage" && (repository is null ? x.Repository is null : RepoMatches(x.Repository, repository)))
+            .Sum(x => x.Quantity);
+
     // ---------- reading GitHub's answers ----------
 
     internal static RepoFacts ReadRepo(JsonElement r, string path)
@@ -576,6 +732,7 @@ public sealed partial class PlanUsageService
         var lines = new Dictionary<string, BillLine>(StringComparer.OrdinalIgnoreCase);
         var byRepo = new Dictionary<(string Repo, string Meter), RepoUsage>();
         var days = new SortedDictionary<DateOnly, (double Actions, double Packages)>();
+        var repoDays = new Dictionary<(string Repo, DateOnly Day), (string? Name, double Actions, double Packages)>();
         var hoursInMonth = DateTime.DaysInMonth(year, month) * 24.0;
         if (root.TryGetProperty("usageItems", out var items) && items.ValueKind == JsonValueKind.Array)
         {
@@ -618,6 +775,9 @@ public sealed partial class PlanUsageService
                     var day = DateOnly.FromDateTime(on.UtcDateTime);
                     var d = days.GetValueOrDefault(day);
                     days[day] = meter == "actions-storage" ? (d.Actions + amount, d.Packages) : (d.Actions, d.Packages + amount);
+                    var repoDay = (slot.Item1.ToLowerInvariant(), day);
+                    (string? Name, double Actions, double Packages) rd = repoDays.TryGetValue(repoDay, out var held) ? held : (repository, 0, 0);
+                    repoDays[repoDay] = meter == "actions-storage" ? (rd.Name, rd.Actions + amount, rd.Packages) : (rd.Name, rd.Actions, rd.Packages + amount);
                 }
             }
         }
@@ -626,6 +786,8 @@ public sealed partial class PlanUsageService
             ByRepository = byRepo.Values.OrderBy(r => r.Meter, StringComparer.Ordinal).ThenByDescending(r => r.Quantity)
                 .ThenBy(r => r.Repository ?? "", StringComparer.OrdinalIgnoreCase).ToList(),
             StorageDays = days.Select(d => new DayStorage(d.Key, d.Value.Actions, d.Value.Packages)).ToList(),
+            RepoDays = repoDays.OrderBy(d => d.Key.Day).ThenBy(d => d.Key.Repo, StringComparer.Ordinal)
+                .Select(d => new RepoDayStorage(d.Value.Name, d.Key.Day, d.Value.Actions, d.Value.Packages)).ToList(),
         };
     }
 
@@ -707,7 +869,10 @@ public sealed partial class PlanUsageService
     /// </summary>
     /// <param name="call">The look's own way of calling: within its budget, and stopped once GitHub says it asks too often.</param>
     /// <param name="account"><c>/users/{owner}</c> or <c>/orgs/{owner}</c>.</param>
-    internal static async Task<(PackagesFacts? Facts, Ask Ask)> ReadPackagesAsync(Func<string, Task<ApiAnswer>> call, string account, RepoFacts repo, DateTimeOffset now)
+    /// <param name="storage">With the bill: the Packages storage it puts on a repository (null: on packages linked to none).
+    /// Among packages alike in being billed and private, those of the repositories holding the most rank first.</param>
+    internal static async Task<(PackagesFacts? Facts, Ask Ask)> ReadPackagesAsync(Func<string, Task<ApiAnswer>> call, string account, RepoFacts repo, DateTimeOffset now,
+        Func<string?, double>? storage = null)
     {
         const string What = "The owner's packages";
         var found = new List<PackageFacts>();
@@ -740,8 +905,12 @@ public sealed partial class PlanUsageService
                 : "GitHub answered none of the package lists."));
 
         // Billed first, so the version reads go to what GitHub bills before the free container images, which tend to
-        // have the most versions; then private, then most versions.
-        var ranked = found.OrderByDescending(p => p.Metered).ThenByDescending(p => p.Private).ThenByDescending(p => p.VersionCount)
+        // have the most versions; then private; then, with the bill, those of the repositories holding the most Packages
+        // storage; then most versions.
+        var weight = found.Select(p => p.Repository).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(r => r ?? "", r => storage?.Invoke(r) ?? 0, StringComparer.OrdinalIgnoreCase);
+        var ranked = found.OrderByDescending(p => p.Metered).ThenByDescending(p => p.Private)
+            .ThenByDescending(p => p.Metered ? weight[p.Repository ?? ""] : 0).ThenByDescending(p => p.VersionCount)
             .ThenBy(p => p.Type, StringComparer.Ordinal).ThenBy(p => p.Name, StringComparer.Ordinal).ToList();
         var asked = 0;
         for (var i = 0; i < ranked.Count && asked < PackageVersionReads; i++)
@@ -819,6 +988,16 @@ public sealed partial class PlanUsageService
 
     private sealed record ArtifactItem(string Name, long Bytes, bool Expired, DateTimeOffset? Created, DateTimeOffset? Expires, long? Run);
 
+    /// <summary>One page of a repository's artifacts, added to <paramref name="items"/>: the total GitHub gives and how many the
+    /// page held. Null when the answer is not a list of artifacts.</summary>
+    private static (int Total, int Count)? ReadArtifactPage(JsonElement root, List<ArtifactItem> items)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("artifacts", out var list) || list.ValueKind != JsonValueKind.Array) return null;
+        foreach (var item in list.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.Object) items.Add(ReadArtifact(item));
+        return ((int)Math.Min(Num(root, "total_count") ?? 0, int.MaxValue), list.GetArrayLength());
+    }
+
     private static ArtifactItem ReadArtifact(JsonElement item) => new(
         Str(item, "name") ?? "",
         (long)(Num(item, "size_in_bytes") ?? 0),
@@ -837,9 +1016,12 @@ public sealed partial class PlanUsageService
     private static ArtifactFacts SumArtifacts(int total, List<ArtifactItem> items, DateTimeOffset now)
     {
         var live = items.Where(a => !a.Expired).ToList();
+        // What a live artifact has left: the days until it expires on its own (none once that day has passed).
+        double Left(ArtifactItem a) => a.Expires is { } e && e > now ? (e - now).TotalDays : 0;
         var groups = items.GroupBy(a => Pattern(a.Name), StringComparer.Ordinal)
             .Select(g => new ArtifactGroup(g.Key, g.Count(a => !a.Expired), g.Where(a => !a.Expired).Sum(a => a.Bytes), g.Count(a => a.Expired),
-                g.Max(a => a.Created), g.Where(a => !a.Expired).Min(a => a.Expires)))
+                g.Max(a => a.Created), g.Where(a => !a.Expired).Min(a => a.Expires), g.Where(a => !a.Expired).Max(a => a.Expires),
+                g.Where(a => !a.Expired).Sum(a => a.Bytes * Left(a))))
             .Where(g => g.Live > 0 || g.Expired > 0)
             .OrderByDescending(g => g.LiveBytes).ThenBy(g => g.Pattern, StringComparer.Ordinal).ToList();
 
@@ -871,6 +1053,9 @@ public sealed partial class PlanUsageService
             BuildRecordsKept90Days = records.Count(a => Days(a) >= 89.5),
             RunsRead = runs.Count,
             RunsWithDuplicates = doubled,
+            ExpiringWithin7Days = live.Where(a => a.Expires is { } e && e <= now.AddDays(7)).Sum(a => a.Bytes),
+            ExpiringWithin30Days = live.Where(a => a.Expires is { } e && e <= now.AddDays(30)).Sum(a => a.Bytes),
+            LastExpiry = live.Max(a => a.Expires),
         };
     }
 

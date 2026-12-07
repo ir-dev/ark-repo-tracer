@@ -174,7 +174,9 @@ the look shows it applies. Nothing is run.
 | Part | What is in it | What it needs |
 |---|---|---|
 | **This month, against the plan** | Actions compute (GitHub states the allowance in dollars: $12 on Free, $18 on Pro and Team, $300 on Enterprise Cloud), Actions and Packages storage, Packages data transfer, Git LFS storage and bandwidth, Codespaces (personal accounts), seats (organizations). | **Account permissions → Plan: Read-only** for a personal account. For an organization, **Organization permissions → Plan: Read-only** for its plan and **Administration: Read-only** for its bill, held by an owner or billing manager. |
-| **Storage by repository** | This month's Actions storage and Packages storage per repository, from the bill's own items: the average held so far and each repository's share of the meter. This is what names the repository that fills the storage. | The same as the first row. |
+| **Storage by repository** | This month's Actions storage and Packages storage per repository, from the bill's own items: the average held so far, each repository's share of the meter, what it held on the latest whole day and the change since the 1st. This is what names the repository that fills the storage. | The same as the first row. |
+| **Where to start** | The storage named down to the artifact and the package. Artifacts by name pattern (digits set aside as #), across this repository and up to three more of the account's, ranked by what deleting them now would spare (size times days left, in GB-months), with the ones nothing uploads any more marked "left behind". Packages storage by repository, with the billed private packages linked to each, most versions first. The account's other repositories are read only when the bill was readable and only those holding at least 5% of the artifact storage, the largest first; a repository name from the bill goes into a path only after it passes the same checks as any other, and only when it belongs to the owner. | The bill (the first row) for the account's other repositories, with `repo` to read their artifacts. Without it, this repository's artifacts only. |
+| **How long it is kept** | Each repository's artifact and log retention setting (and the most it may be set to), or the retention told from its newest artifacts when the setting could not be read; how much expires within 7 and 30 days and when the last goes; the oldest active version of each private package (packages never expire); the cache's 7-day eviction; how far back GitHub shows the bill (the past 24 months from 1 January 2027; the emailed report a year summarized or 31 days in detail); and how long this page keeps what it read. | `repo` (a classic token, or the approval on GitHub) for the retention setting: GitHub's reference names no fine-grained permission for it. |
 | **Packages** | Every package the owner keeps, one list per registry GitHub hosts, ranked billed first (private npm, Maven, NuGet and RubyGems share the storage meter with Actions artifacts; container images on ghcr.io are free today, public packages always), then private, then by versions. For the first five: the active versions, untagged container versions, versions older than 90 days, newest and oldest. Which repository each belongs to, and whether that repository is public (a private package of a public repository can be made public, which makes it free). **GitHub's API gives no package or version size**: the page says so, and shows an estimate only where the bill gives the repository's Packages storage, labelled as one. | `read:packages`: the approval on GitHub, or a classic token. GitHub does not let a fine-grained token read packages. GitHub lists only what the token's account may see, so an empty list counts as proof only in the owner's own view. |
 | **This repository** | Its size against GitHub's advice, the Actions cache against its limit, artifacts, its share of the month's minutes, and its runs day by day. | Nothing for a public repository. **Actions: Read-only** for a private one. |
 | **The plan, and the others** | What every plan for that kind of account includes, side by side, with this month's use beside it. | Nothing. |
@@ -187,10 +189,25 @@ data transfer, billing), each with the signals that show it, its likely causes, 
 impact, effort, risk, whether it can be undone, steps, commands, caveats and sources. Its `recommendations` say in
 plain words which few resolutions to do first, in order, and what to expect: one for each half of the shared
 storage meter so far, each step tied to a resolution and to a condition the app can tell from a look (`always`,
-`month-over`, `public-repo-packages`). Plan health shows them (above). A signal fires only from
+`month-over`, `public-repo-packages`, `retention-setting-long`, `retention-in-force-long`). Plan health shows them
+(above). A signal fires only from
 measured figures; one whose facts need access nobody lent is listed as not read, with what it needs, never as fine.
 GitHub bills artifacts and private packages from one storage meter, so a finding says which half of it is to blame.
 Without access the findings still run on what anyone may see (the repository's artifacts and cache).
+
+**Made for the account: the lexicon's variables.** A recommendation's title, why, steps and what-to-expect may use
+`{variable}` tokens, declared once in the lexicon's `variables` (25 of them: the owner, the plan, the reset date,
+the repository with the most artifact or package storage and its share, its retention setting, the largest and the
+left-behind artifact pattern, what expires this week, the package with most versions and its oldest, a private
+package of a public repository, and more). Each declares what it means, the access it needs, and an `otherwise`
+wording that is used when the look did not read it or found none, written to read true either way. On the look
+page each value that came from the look is marked, and a line under the advice says how many did and why the rest
+stayed general; `/method/usage` shows the words as written, with every variable linked to the catalogue. A value is
+HTML-encoded, a name is cut at 60 characters, and nothing is filled in twice (a value holding `{…}` stays text).
+The integrity test checks that every token used is declared and that every declared one is a value the app fills;
+some (the plan, the included storage, the date it was used up, the owner) are declared for wording yet to be
+written. Using one is the lexicon alone; adding a new one is code (`Services/UsageVariables.cs`) plus a lexicon
+entry.
 
 Commands are filled in only with values that pass strict checks (login, repository, package name per registry,
 version id; URL-encoded where the API wants it). A value that fails stays a placeholder to fill in, and no token is
@@ -236,9 +253,10 @@ section, and the section is left out of print and of the Markdown and JSON downl
 one neutral line about it, the same for every GitHub repository: "Plan and usage were read apart, for the browser
 that asked. Nothing of them is in this report."
 
-**How it is read.** A look makes at most 24 calls to api.github.com (20 in the worst case: the repository 2, the
-plan 1, the bill 1, the cache 2, artifacts 2, runs 1, one package list per registry 6, the versions of five packages
-5), through the same gate as everything else (one
+**How it is read.** A look makes at most 30 calls to api.github.com (27 in the worst case: the repository 2, the
+plan 1, the bill 1, the cache 2, artifacts 2, the retention setting 1, runs 1, one package list per registry 6, the
+versions of five packages 5, and two each, artifacts and retention, for up to three more of the account's
+repositories 6), through the same gate as everything else (one
 a second), and stops asking the moment GitHub says the token asks too often; a visitor's rate limit stops only that
 visitor's look, never the lane everyone shares. Without a lent credential, a repository that turns out to be
 private (even if the host's own `GitHub:ApiToken` could see it) is answered exactly like one GitHub does not show:
@@ -545,7 +563,7 @@ never fetched through an API: they are read from the one clone.
 | `git clone --bare` | Once per trace. One download, never retried on failure. |
 | Repository facts (REST) | Once per access check. |
 | Last hundred CI runs (REST) | Once per trace. |
-| Plan and usage (REST, GitHub.com only) | One look beside each trace: at most 24 calls to api.github.com (20 in the worst case, packages included). |
+| Plan and usage (REST, GitHub.com only) | One look beside each trace: at most 30 calls to api.github.com (27 in the worst case, packages and three more of the account's repositories included). |
 
 On top of that, the host is kept from being asked more than it needs to be:
 
@@ -724,8 +742,11 @@ and usage against a scripted GitHub (what is asked with and without access, that
 through this host's own token is never shown, what a refusal says to grant, the bill added up, the pace of the
 month, and that the token is kept nowhere), the packages step (one list per registry, the version reads, the
 call budget, nothing asked without `read:packages`, a fine-grained token never offered them, a rate limit not read as
-a refusal), storage by repository from the bill, the usage lexicon (every reference resolves, every placeholder is
-declared, it names no account), the findings on an artifact-heavy case and on partial or someone else's view of
+a refusal), storage by repository from the bill, the account's other repositories (which are read, which never are,
+a name from the bill that is not the owner's), the retention setting (read, refused, not asked without access),
+where to start (artifacts by what deleting spares, packages by repository), the usage lexicon (every reference
+resolves, every placeholder and variable is declared and used, it names no account), the advice filled in from the
+look (encoded, never filled twice, whole sentences when nothing was read), the findings on an artifact-heavy case and on partial or someone else's view of
 the packages, the commands (a hostile value is never filled in, nothing token-shaped, a delete names only a package
 that fits), the record (only for the browser that holds the look), that nothing of packages or findings reaches a
 stored report, the ledger or a log, the score rule book (bands, coverage, rounding, the cap, the changelog), a

@@ -57,13 +57,15 @@ internal sealed class UsageRig
     public const string Me = """{"login":"acme","plan":{"name":"pro","space":976562499,"private_repos":9999,"collaborators":0},"disk_usage":12345}""";
     public const string BillPath = "/users/acme/settings/billing/usage?year=2026&month=12";
     public const string ArtifactsPath = "/repos/acme/app/actions/artifacts?per_page=100&page=1";
+    public const string RetentionPath = "/repos/acme/app/actions/permissions/artifact-and-log-retention";
+    public const string Retention90 = """{"days":90,"maximum_allowed_days":400}""";
     public const string RunsPath = "/repos/acme/app/actions/runs?per_page=100&exclude_pull_requests=true&created=%3E%3D2026-12-01";
 
     public const string EmptyBill = """{"usageItems":[]}""";
     public const string NoArtifacts = """{"total_count":0,"artifacts":[]}""";
     public const string NoRuns = """{"total_count":0,"workflow_runs":[]}""";
 
-    /// <summary>The repository, the plan, an empty bill, a small cache, no artifacts and no runs. A test changes what it needs.</summary>
+    /// <summary>The repository, the plan, an empty bill, a small cache, no artifacts, the 90-day retention and no runs. A test changes what it needs.</summary>
     public static void Account(FakeGitHub g) => g
         .On("/repos/acme/app", PrivateRepo)
         .On("/user", Me)
@@ -71,6 +73,7 @@ internal sealed class UsageRig
         .On("/repos/acme/app/actions/cache/usage", """{"full_name":"acme/app","active_caches_size_in_bytes":1048576,"active_caches_count":1}""")
         .On("/repos/acme/app/actions/cache/storage-limit", """{"max_cache_size_gb":10}""")
         .On(ArtifactsPath, NoArtifacts)
+        .On(RetentionPath, Retention90)
         .On(RunsPath, NoRuns);
 
     public static string PackagesList(string account, string type) => $"{account}/packages?package_type={type}&per_page=100";

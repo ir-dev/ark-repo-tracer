@@ -26,7 +26,7 @@ public class UsageLexiconTests
         Assert.Equal(9, lex.Problems.Count);
         Assert.Equal(52, lex.Resolutions.Count);
         Assert.Equal(48, lex.Problems.Sum(p => p.Signals.Count));
-        Assert.Equal(2, lex.Version);
+        Assert.Equal(3, lex.Version);
         Assert.Equal(["recommend.shared-storage-artifacts", "recommend.shared-storage-packages"], lex.Recommendations.Select(r => r.Id));
         string[] placeholders = ["{owner}", "{owner_api}", "{package}", "{package_api}", "{package_type}", "{repo}", "{version_id}"];
         Assert.Equal(placeholders.Order(StringComparer.Ordinal), lex.Placeholders.Keys.Order(StringComparer.Ordinal));
@@ -106,6 +106,13 @@ public class UsageLexiconTests
         { "a step whose condition the app cannot tell", "recommendations[0].steps[0].when = sometimes" },
         { "two recommendations for one half", "recommendations[1].for = recommendations[0].for" },
         { "an unpaired backtick", "recommendations[0].steps[0].how += `" },
+        { "a recommendation using an undeclared variable", "recommendations[0].why += {nope}" },
+        { "a variable the app cannot fill", "variables += nope" },
+        { "a variable whose otherwise wording is not plain words", "variables[0].otherwise += {owner}" },
+        { "a brace in a recommendation that is not a variable", "recommendations[0].expect += {" },
+        { "a variable needing an access the app does not know", "variables[0].needs = admin" },
+        { "two variables with one id", "variables[1].id = variables[0].id" },
+        { "a variable with a missing key", "variables[0] without otherwise" },
     };
 
     private static byte[] Break(string how)
@@ -143,6 +150,15 @@ public class UsageLexiconTests
                 var firstStep = root["recommendations"]![0]!["steps"]![0]!;
                 firstStep["how"] = firstStep["how"]!.GetValue<string>() + " `retention-days";
                 break;
+            case "recommendations[0].why += {nope}": root["recommendations"]![0]!["why"] = root["recommendations"]![0]!["why"]!.GetValue<string>() + " See {nope}."; break;
+            case "variables += nope":
+                root["variables"]!.AsArray().Add(new JsonObject { ["id"] = "nope", ["means"] = "Nothing.", ["otherwise"] = "nothing", ["needs"] = "none" });
+                break;
+            case "variables[0].otherwise += {owner}": root["variables"]![0]!["otherwise"] = "the {owner}"; break;
+            case "recommendations[0].expect += {": root["recommendations"]![0]!["expect"] = root["recommendations"]![0]!["expect"]!.GetValue<string>() + " {Top}"; break;
+            case "variables[0].needs = admin": root["variables"]![0]!["needs"] = "admin"; break;
+            case "variables[1].id = variables[0].id": root["variables"]![1]!["id"] = root["variables"]![0]!["id"]!.GetValue<string>(); break;
+            case "variables[0] without otherwise": root["variables"]![0]!.AsObject().Remove("otherwise"); break;
             default: throw new ArgumentOutOfRangeException(nameof(how));
         }
         return Encoding.UTF8.GetBytes(root.ToJsonString());

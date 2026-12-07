@@ -7,6 +7,8 @@
     var lex = Model.Document;
     var placeholders = lex?.Placeholders ?? new Dictionary<string, string>();
     var noValues = new Dictionary<string, string>();
+    // The recommendations as written: each variable marked, with what it stands for and the words used without it.
+    var written = AdviceText.Written(Model.Variables);
     (string Css, string Word) Needs(string n) => n switch
     {
         "none" => ("good", "anyone may see it"),
@@ -51,7 +53,7 @@
             <ol class="plain-list" style="margin-top:8px">
                 @foreach (var p in lex.Problems) { <li><a href="#problem-@p.Id">@p.Title</a> <code>@p.Id</code></li> }
             </ol>
-            <p class="small muted" style="margin-top:12px">Jump to: <a href="#recommendations">what to do first, in plain words</a> · <a href="#resolutions">every resolution</a> · <a href="#placeholders">what a command leaves to fill in</a> · <a href="#terms">terms</a> · <a href="#sources">sources</a></p>
+            <p class="small muted" style="margin-top:12px">Jump to: <a href="#recommendations">what to do first, in plain words</a> · <a href="#variables">what a recommendation fills in</a> · <a href="#resolutions">every resolution</a> · <a href="#placeholders">what a command leaves to fill in</a> · <a href="#terms">terms</a> · <a href="#sources">sources</a></p>
         </div>
 
         <div class="card" style="margin-top:18px">
@@ -134,21 +136,21 @@
 
         <div class="card" style="margin-top:18px" id="recommendations">
             <h2>What to do first, in plain words</h2>
-            <p class="small muted" style="margin-top:6px">For a meter that Plan health finds over or close to it, a look shows the recommendation below beside the status: what the look shows, then the steps that apply to it, in order, each linked to its resolution with the commands. A step marked "only when" is left out where the look shows it does not apply. Where both halves of the shared storage are large, both recommendations are shown, the larger half first.</p>
+            <p class="small muted" style="margin-top:6px">For a meter that Plan health finds over or close to it, a look shows the recommendation below beside the status: what the look shows, then the steps that apply to it, in order, each linked to its resolution with the commands. A step marked "only when" or "unless" is left out where the look shows it does not apply. Where both halves of the shared storage are large, both recommendations are shown, the larger half first. A word in braces is a <a href="#variables">variable</a>: on a look it names this account's own repository, artifacts, package or date.</p>
             @foreach (var rec in lex.Recommendations)
             {
                 <div class="advice" id="recommendation-@rec.Id" style="border-left-color:var(--accent)">
                     <h4>@(Model.Problems.TryGetValue(rec.Problem, out var forProblem) ? forProblem.Title : rec.Problem)</h4>
-                    <p class="advice-title">@rec.Title</p>
+                    <p class="advice-title">@UsageLexicon.Inline(rec.Title, written)</p>
                     <p class="small muted"><code>@rec.Id</code> · @UsageLexicon.RecommendationFor.GetValueOrDefault(rec.For, rec.For) · <a href="#problem-@rec.Problem">@rec.Problem</a></p>
-                    <p class="small" style="margin-top:8px;color:var(--ink-2)">@UsageLexicon.Inline(rec.Why)</p>
+                    <p class="small" style="margin-top:8px;color:var(--ink-2)">@UsageLexicon.Inline(rec.Why, written)</p>
                     <ol class="advice-steps">
                         @foreach (var step in rec.Steps)
                         {
                             <li>
                                 <div>
-                                    <b>@UsageLexicon.Inline(step.Do)</b>
-                                    <p>@UsageLexicon.Inline(step.How)</p>
+                                    <b>@UsageLexicon.Inline(step.Do, written)</b>
+                                    <p>@UsageLexicon.Inline(step.How, written)</p>
                                     <p class="advice-more">
                                         <a href="#res-@step.Resolution">@(Model.Resolutions.TryGetValue(step.Resolution, out var stepRes) ? stepRes.Title : step.Resolution)</a>
                                         @if (step.When != "always") { <span class="chip">@UsageLexicon.StepWhen.GetValueOrDefault(step.When, step.When)</span> }
@@ -157,7 +159,7 @@
                             </li>
                         }
                     </ol>
-                    <p class="small advice-expect"><b>What to expect.</b> @UsageLexicon.Inline(rec.Expect)</p>
+                    <p class="small advice-expect"><b>What to expect.</b> @UsageLexicon.Inline(rec.Expect, written)</p>
                     <p class="muted small" style="margin-top:8px">Sources:
                         @for (var i = 0; i < rec.Sources.Count; i++)
                         {
@@ -174,6 +176,29 @@
                     </p>
                 </div>
             }
+        </div>
+
+        <div class="card" style="margin-top:18px" id="variables">
+            <h2>What a recommendation fills in</h2>
+            <p class="small muted" style="margin-top:6px">A recommendation's words may carry these variables, written in braces. On a look each is filled in from what that look measured, and marked, so the advice names the account's own repository, artifacts, package and dates. Where a look does not know one (the access lent could not read it, or the look found none), the words read its "otherwise" wording instead, so every sentence stays whole and true. Only the variables below can be used: the lexicon's integrity check refuses any other, and any this app cannot fill. To make the advice more specific, use one in a recommendation; to add one, add it here and teach the app to fill it (<code>UsageVariables</code>).</p>
+            <div class="table-wrap" style="margin-top:12px">
+                <table>
+                    <thead><tr><th>Variable</th><th>What it stands for</th><th>Without it, the words read</th><th>Needs</th></tr></thead>
+                    <tbody>
+                        @foreach (var v in lex.Variables)
+                        {
+                            var (css, word) = Needs(v.Needs);
+                            var uses = lex.Recommendations.Count(r => AdviceText.Used(UsageLexicon.Texts(r)).Contains(v.Id));
+                            <tr id="variable-@v.Id">
+                                <td><code>{@v.Id}</code>@if (uses == 0) {<br /><small class="muted">not used yet</small>}</td>
+                                <td>@v.Means</td>
+                                <td>“@v.Otherwise”</td>
+                                <td><span class="chip @css">@word</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
         </div>
 
         <div class="card" style="margin-top:18px" id="resolutions">
